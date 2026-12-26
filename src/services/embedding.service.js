@@ -11,20 +11,32 @@ let loadExtractor = () => pipeline('feature-extraction', EMBEDDING_MODEL, { dtyp
 
 // The PROMISE is stored, so requests arriving while the model loads share one load.
 let extractorPromise;
+let status = 'not_loaded'; // 'loading', 'ready' or 'failed'
+
+export function getEmbeddingStatus() {
+  return status;
+}
 
 // Lets the automated tests use a fake model instead of downloading the real one.
 export function setExtractorLoader(loader) {
   loadExtractor = loader;
   extractorPromise = undefined;
+  status = 'not_loaded';
 }
 
 async function getExtractor() {
-  extractorPromise ??= loadExtractor();
+  if (!extractorPromise) {
+    status = 'loading';
+    extractorPromise = loadExtractor();
+  }
 
   try {
-    return await extractorPromise;
+    const extractor = await extractorPromise;
+    status = 'ready';
+    return extractor;
   } catch (error) {
     extractorPromise = undefined; // try again on the next request
+    status = 'failed';
     console.error(`Embedding model failed to load: ${error.message}`);
     throw new AppError(503, 'The embedding model is not available', { expose: true });
   }

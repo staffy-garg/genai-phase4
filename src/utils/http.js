@@ -44,3 +44,21 @@ export function getLimitedString(body, field, maxLength) {
 
   return value;
 }
+
+export function rejectUnknownFields(object, allowed) {
+  const unknown = Object.keys(object).filter((field) => !allowed.includes(field));
+  if (unknown.length > 0) {
+    throw new AppError(400, `Unsupported field(s): ${unknown.join(', ')}. Allowed: ${allowed.join(', ')}`);
+  }
+}
+
+const DEFAULT_LIMIT = 3;
+const MAX_LIMIT = 20;
+
+// The number of search results to return.
+export function readLimit(limit = DEFAULT_LIMIT) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+    throw new AppError(400, `Field "limit" must be a whole number from 1 to ${MAX_LIMIT}`);
+  }
+  return limit;
+}

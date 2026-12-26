@@ -92,6 +92,9 @@ Error:
 | POST   | `/api/vectors/index`  | Stores documents and their embeddings |
 | POST   | `/api/vectors/search` | Finds documents by meaning |
 | GET    | `/api/vectors/health` | Checks that Qdrant is reachable |
+| POST   | `/api/rag/ask`    | Answers a question from your documents |
+| POST   | `/api/rag/search` | Shows what would be retrieved, without calling Groq |
+| GET    | `/api/rag/health` | Status of Qdrant, the embedding model and Groq settings |
 | DELETE | `/api/ai/conversations/:id` | Deletes a conversation |
 
 ### GET /
@@ -749,6 +752,147 @@ Settings: `QDRANT_URL` (default `http://localhost:6333`) and `QDRANT_COLLECTION`
 
 The indexing endpoint has no authentication: anyone who can reach the server can add or overwrite documents.
 
+## Retrieval-Augmented Generation (Lesson 8)
+
+**RAG** means: first **retrieve** relevant text from your documents, then ask the model to **generate** an answer using that text.
+
+| | Normal LLM (`/api/ai/chat`) | RAG (`/api/rag/ask`) |
+| --- | --- | --- |
+| Knows your company policies | No | Yes, if they are indexed |
+| Where the answer comes from | What the model learned in training | Text retrieved for this question |
+| Sources | None | The documents cited |
+| Updating knowledge | Not possible from here | Index the new text |
+
+RAG reduces made-up answers. It does not eliminate them: check important answers against the sources.
+
+### Architecture and data flow
+
+```text
+INDEXING (once, /api/vectors/index)
+  document -> embedding model -> vector + text -> Qdrant
+
+ASKING (/api/rag/ask)
+  question
+    -> embedding model            (same model as indexing)
+    -> Qdrant similarity search   (top "limit" documents)
+    -> drop scores below RAG_MIN_SCORE
+    -> nothing left? reply "not found" WITHOUT calling Groq
+    -> build <context> from the document texts
+    -> Groq: rules (system) + context and question (user)
+    -> read the [source N] markers -> answer + sources
+```
+
+### What Groq receives
+
+```text
+system: You answer questions using reference documents. Rules: ...
+user:   <context>
+        <document number="1">
+        Employees receive 25 annual leaves per year.
+        </document>
+        </context>
+
+        <question>
+        How many annual leaves can employees take?
+        </question>
+```
+
+The model never touches Qdrant. Your server copies the text into the request. The system prompt tells the model to treat documents as data, and `<` and `>` in documents are escaped so they cannot close the tags.
+
+### Source attribution
+
+The model is asked to cite `[source N]`. The server maps each number to a real Qdrant result, removes the markers and returns those documents as `sources`. A number that matches nothing is ignored. The citations are the model's own report and are not fact-checked.
+
+- `metadata.sourcesCited: false` with sources: the model cited nothing, so every document it was given is listed.
+- `metadata.answerFound: false`: `sources` is empty.
+
+### POST /api/rag/ask
+
+```json
+{ "question": "How many annual leaves can employees take?", "limit": 3 }
+```
+
+`question` is required (up to 1000 characters). `limit` is 1 to 20, default 3.
+
+```json
+{
+  "success": true,
+  "question": "How many annual leaves can employees take?",
+  "answer": "Employees receive 25 annual leaves per year.",
+  "sources": [
+    { "id": "doc-1", "text": "Employees receive 25 annual leaves per year.", "category": "HR Policy", "score": 0.84 }
+  ],
+  "metadata": {
+    "retrievedDocuments": 3,
+    "answerFound": true,
+    "sourcesCited": true,
+    "model": "openai/gpt-oss-120b",
+    "usage": { "promptTokens": 298, "completionTokens": 71, "totalTokens": 369 },
+    "finishReason": "stop"
+  }
+}
+```
+
+`retrievedDocuments` is how many were given to the model. When there are none, `model` and `usage` are `null`. Unlike most endpoints here, these fields are not wrapped in `data`.
+
+### POST /api/rag/search
+
+Same request. No Groq call, and no score filtering; `usedInAsk` shows what `/ask` would use.
+
+```json
+{
+  "success": true,
+  "data": {
+    "question": "How many annual leaves can employees take?",
+    "count": 2,
+    "results": [
+      { "id": "doc-1", "text": "...", "category": "HR Policy", "score": 0.84, "usedInAsk": true },
+      { "id": "doc-9", "text": "...", "category": null, "score": 0.05, "usedInAsk": false }
+    ]
+  }
+}
+```
+
+### GET /api/rag/health
+
+```json
+{
+  "success": true,
+  "data": {
+    "status": "ok",
+    "dependencies": {
+      "qdrant": { "status": "ok", "collection": "documents", "collectionExists": true },
+      "embedding": { "status": "not_loaded" },
+      "groq": { "status": "configured", "model": "openai/gpt-oss-120b" }
+    }
+  }
+}
+```
+
+It returns 503 with `"status": "degraded"` if something is wrong. `not_loaded` is normal before the first search. `configured` means the settings exist; the key is not verified.
+
+### Relevance threshold
+
+`RAG_MIN_SCORE` (default `0.15`) removes weak matches. It was chosen from a few short test documents. Use `/api/rag/search` with your own questions to tune it: too high loses real answers, too low sends noise to the model.
+
+### Errors
+
+`400` invalid input, `404` no collection yet (index first), `429` Groq rate limit, `502` Qdrant or Groq could not process the request, `503` Qdrant, the model or Groq is unavailable, `504` timeout. "No matching documents" is a normal 200 response.
+
+### Test in Postman
+
+1. `docker compose up -d`, then `npm run dev`.
+2. **GET** `http://localhost:3000/api/rag/health`.
+3. **POST** `/api/vectors/index`:
+   ```json
+   { "documents": [{ "id": "doc-1", "text": "Employees receive 25 annual leaves per year.", "category": "HR Policy" }] }
+   ```
+   This replaces any existing `doc-1`.
+4. **POST** `/api/rag/search` with the annual leave question, and check the scores.
+5. **POST** `/api/rag/ask` with the same body.
+6. Ask "How many sick leaves can employees take?": expect the not-found answer.
+7. Try `{"question": ""}` and `{"question": "x", "limit": 50}`: both 400.
+
 ## Testing with Postman
 
 1. Start the server with `npm run dev`.
@@ -815,24 +959,28 @@ genai-phase4/
 │   ├── routes/
 │   │   ├── api.routes.js
 │   │   ├── ai.routes.js
-│   │   └── vector.routes.js
+│   │   ├── vector.routes.js
+│   │   └── rag.routes.js
 │   ├── controllers/
 │   │   ├── api.controller.js
 │   │   ├── ai.controller.js
 │   │   ├── prompt.controller.js
 │   │   ├── content.controller.js
 │   │   ├── chat.controller.js
-│   │   └── vector.controller.js
+│   │   ├── vector.controller.js
+│   │   └── rag.controller.js
 │   ├── services/
 │   │   ├── ai.service.js
 │   │   ├── chat.service.js
 │   │   ├── embedding.service.js
 │   │   ├── vector.service.js
+│   │   ├── rag.service.js
 │   │   └── prompt-chain.service.js
 │   ├── store/
 │   │   └── conversation.store.js
 │   ├── prompts/
 │   │   ├── content.js
+│   │   ├── rag.js
 │   │   └── templates.js
 │   ├── middleware/
 │   │   └── error.middleware.js
@@ -844,7 +992,8 @@ genai-phase4/
 ├── test/
 │   ├── chat.test.js
 │   ├── stream.test.js
-│   └── vector.test.js
+│   ├── vector.test.js
+│   └── rag.test.js
 ├── server.js
 ├── docker-compose.yml
 ├── .env
@@ -857,6 +1006,7 @@ genai-phase4/
 ├── LESSON5.md
 ├── LESSON6.md
 ├── LESSON7.md
+├── LESSON8.md
 └── README.md
 ```
 
@@ -884,6 +1034,11 @@ genai-phase4/
 | `src/services/vector.service.js`     | Stores and searches vectors                                 |
 | `src/controllers/vector.controller.js` | Validates vector requests                                 |
 | `src/routes/vector.routes.js`        | `/api/vectors` routes                                       |
+| `src/prompts/rag.js`                 | RAG prompt, context building and citations                  |
+| `src/services/rag.service.js`        | Retrieval, generation and health                            |
+| `src/controllers/rag.controller.js`  | Validates RAG requests                                      |
+| `src/routes/rag.routes.js`           | `/api/rag` routes                                           |
+| `test/rag.test.js`                   | Automated RAG tests                                         |
 | `test/vector.test.js`                | Automated vector tests                                      |
 | `test/chat.test.js`                  | Automated chat tests                                        |
 | `src/prompts/content.js`             | Content types, tones and their prompts                      |

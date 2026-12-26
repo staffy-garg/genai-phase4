@@ -5,6 +5,7 @@ import express from 'express';
 import apiRoutes from './routes/api.routes.js';
 import aiRoutes from './routes/ai.routes.js';
 import vectorRoutes from './routes/vector.routes.js';
+import ragRoutes from './routes/rag.routes.js';
 import { getWelcome } from './controllers/api.controller.js';
 import { notFoundHandler, errorHandler } from './middleware/error.middleware.js';
 
@@ -20,6 +21,7 @@ app.get('/', getWelcome);
 app.use('/api', apiRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/vectors', vectorRoutes);
+app.use('/api/rag', ragRoutes);
 
 // 3. Reached only if no route above matched.
 app.use(notFoundHandler);
