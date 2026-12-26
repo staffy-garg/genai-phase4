@@ -1,0 +1,69 @@
+import { ChevronRight } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { documentLabel } from '../../utils/format.js';
+import CopyButton from '../common/CopyButton.jsx';
+import Markdown from '../common/Markdown.jsx';
+import { Button } from '../common/ui.jsx';
+
+// Shows only what the server returned.
+function Sources({ sources, cited }) {
+  return (
+    <details className="group mt-3 rounded-xl border border-slate-200 bg-slate-50">
+      <summary className="flex list-none items-center gap-2 px-3 py-2 text-xs font-medium text-slate-600">
+        <ChevronRight size={14} className="transition-transform group-open:rotate-90" />
+        {cited ? `Sources (${sources.length})` : `Retrieved text, not cited by the model (${sources.length})`}
+      </summary>
+      <ul className="space-y-2 px-3 pb-3">
+        {sources.map((s, i) => (
+          <li key={`${s.id}-${s.chunkIndex ?? i}`} className="rounded-lg bg-white p-3 text-xs shadow-sm">
+            <div className="flex flex-wrap items-center gap-x-2 font-medium text-slate-700">
+              <Link to={`/documents/${encodeURIComponent(s.id)}`} className="text-indigo-700 hover:underline">{documentLabel(s)}</Link>
+              {s.pageNumber !== undefined && <span>· Page {s.pageNumber}</span>}
+              {s.chunkIndex !== undefined && <span>· Chunk {s.chunkIndex + 1}</span>}
+              <span className="text-slate-400">· Score {s.score.toFixed(3)}</span>
+            </div>
+            <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap text-slate-600">{s.text}</p>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export default function Message({ message, onRetry }) {
+  if (message.role === 'user') {
+    return (
+      <div className="fade-in flex justify-end">
+        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-indigo-600 px-4 py-2.5 text-sm whitespace-pre-wrap break-words text-white">
+          {message.content}
+        </div>
+      </div>
+    );
+  }
+
+  const { content, status, error, note, sources, metadata } = message;
+  return (
+    <div className="fade-in flex">
+      <div className="max-w-[92%] min-w-0 rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
+        {content && <Markdown text={content} />}
+        {status === 'streaming' && !content && (
+          <span className="flex gap-1 py-1.5" aria-label="Waiting for the reply">
+            {[0, 150, 300].map((delay) => (
+              <span key={delay} className="size-2 animate-bounce rounded-full bg-indigo-400" style={{ animationDelay: `${delay}ms` }} />
+            ))}
+          </span>
+        )}
+        {status === 'stopped' && <p className="mt-2 text-xs text-amber-700">Stopped. This reply is not part of the conversation memory.</p>}
+        {status === 'error' && (
+          <div role="alert" className="text-red-700">
+            <p className="mb-2">{error}</p>
+            {onRetry && <Button variant="secondary" onClick={onRetry}>Retry</Button>}
+          </div>
+        )}
+        {note && <p className="mt-2 text-xs text-amber-700">{note}</p>}
+        {sources?.length > 0 && <Sources sources={sources} cited={metadata?.sourcesCited} />}
+        {content && status !== 'streaming' && <div className="mt-2 -mb-1 -ml-2"><CopyButton text={content} /></div>}
+      </div>
+    </div>
+  );
+}

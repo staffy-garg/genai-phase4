@@ -95,6 +95,10 @@ Error:
 | POST   | `/api/rag/ask`    | Answers a question from your documents |
 | POST   | `/api/rag/search` | Shows what would be retrieved, without calling Groq |
 | GET    | `/api/rag/health` | Status of Qdrant, the embedding model and Groq settings |
+| POST   | `/api/documents/upload` | Uploads a PDF, DOCX or TXT file |
+| GET    | `/api/documents`        | Lists indexed documents |
+| GET    | `/api/documents/:id`    | Shows one document |
+| DELETE | `/api/documents/:id`    | Deletes a document and its chunks |
 | DELETE | `/api/ai/conversations/:id` | Deletes a conversation |
 
 ### GET /
@@ -893,6 +897,207 @@ It returns 503 with `"status": "degraded"` if something is wrong. `not_loaded` i
 6. Ask "How many sick leaves can employees take?": expect the not-found answer.
 7. Try `{"question": ""}` and `{"question": "x", "limit": 50}`: both 400.
 
+## Document ingestion (Lesson 9)
+
+`npm install` adds `multer` (uploads), `file-type` (checks real file type), `unpdf` (PDF text) and `mammoth` (DOCX text).
+
+### How an uploaded PDF becomes searchable chunks
+
+```text
+POST /api/documents/upload
+ 1. Multer reads the file into memory            (size limit)
+ 2. Check extension AND content                  (file-type)
+ 3. Extract text, page by page                   (unpdf)
+ 4. Clean extra spaces; reject if no real text
+ 5. Split each page into overlapping chunks      (chunking.service)
+ 6. Check for the same file (SHA-256 of bytes)
+ 7. Embed 16 chunks at a time                    (Transformers.js)
+ 8. Upsert them into Qdrant, marked "indexing"
+ 9. Mark the whole document "ready"              -> now searchable
+```
+
+`/api/rag/search` and `/api/rag/ask` then find these chunks like any other document.
+
+### Supported files
+
+| Type | Notes |
+| --- | --- |
+| PDF  | Text PDFs, up to 500 pages. Password-protected and scanned (image only) PDFs are rejected. No OCR |
+| DOCX | Body text. Old `.doc` files are not supported |
+| TXT  | UTF-8, or UTF-16 with a byte order mark |
+
+### Extraction
+
+- **PDF**: PDF files store positioned fragments of text, not paragraphs. Page numbers are kept. Columns and tables may come out in an unexpected order, and paragraph breaks are usually lost.
+- **DOCX**: paragraphs are kept. There are no fixed pages, so there is no page number.
+- **TXT**: decoded strictly, so invalid bytes are an error rather than silent garbage.
+
+### Chunking
+
+A long document in one vector blurs many topics together, and the model reads only a limited amount of text. So documents are split into **chunks**, each with its own vector.
+
+The chunker is **recursive**: it keeps whole paragraphs when they fit; splits larger ones into sentences; then lines, words and, as a last resort, characters. It packs these pieces into chunks of about 500 characters. Markdown headings and other sections are kept together only when blank lines separate them.
+
+**Overlap** (about 100 characters) repeats the end of a chunk at the start of the next, so a fact on a boundary is not cut off from its context. More overlap means more chunks. Overlap does not cross pages.
+
+**Character-based** chunking (used here) counts characters: simple and predictable. **Token-based** chunking counts the model's tokens, which is what its input limit is measured in. They are not the same: 500 characters of English is often around 100 to 125 tokens, but code, numbers or Hindi can use far more tokens per character. The embedding model silently ignores text beyond its token limit.
+
+A very short final piece is added to the previous chunk, so a chunk can be up to about 20% over the size.
+
+### Metadata stored with each chunk
+
+```json
+{
+  "documentId": "bdd3b697-07fb-431a-afa5-56846874c57b",
+  "documentName": "handbook.pdf",
+  "category": "HR Policy",
+  "chunkIndex": 0,
+  "text": "Leave policy. Employees receive 25 annual leaves per year.",
+  "pageNumber": 1,
+  "uploadedAt": "2026-12-26T12:59:21.880Z",
+  "status": "ready",
+  "totalChunks": 2,
+  "fileType": "pdf",
+  "pageCount": 2,
+  "contentHash": "..."
+}
+```
+
+`pageNumber` is left out when unknown. Each point ID is a UUID derived from the document ID and chunk index.
+
+### POST /api/documents/upload
+
+In Postman: **POST** `http://localhost:3000/api/documents/upload`, **Body -> form-data**. Add a key `file`, change its type from *Text* to *File* and pick a file. Optionally add `category` as text. Do not set the Content-Type header yourself.
+
+```bash
+curl -X POST http://localhost:3000/api/documents/upload -F "file=@handbook.pdf" -F "category=HR Policy"
+```
+
+Response (201):
+
+```json
+{
+  "success": true,
+  "data": {
+    "documentId": "bdd3b697-07fb-431a-afa5-56846874c57b",
+    "documentName": "handbook.pdf",
+    "category": "HR Policy",
+    "fileType": "pdf",
+    "pageCount": 2,
+    "chunkCount": 2,
+    "uploadedAt": "2026-12-26T12:59:21.880Z",
+    "status": "ready"
+  }
+}
+```
+
+### List, view and delete
+
+**GET** `/api/documents` returns `{ "count": 1, "documents": [ ... ] }`. **GET** `/api/documents/:id` returns one record:
+
+```json
+{
+  "documentId": "bdd3b697-07fb-431a-afa5-56846874c57b",
+  "documentName": "handbook.pdf",
+  "category": "HR Policy",
+  "source": "upload",
+  "fileType": "pdf",
+  "pageCount": 2,
+  "chunkCount": 2,
+  "status": "ready",
+  "uploadedAt": "2026-12-26T12:59:21.880Z"
+}
+```
+
+(both inside `data`). **DELETE** `/api/documents/:id` returns `{ "documentId": "...", "deletedChunks": 2 }`. Documents added with `/api/vectors/index` appear with `"source": "manual"` and can be deleted the same way.
+
+### Search results
+
+`/api/rag/search` results and `/api/rag/ask` sources now include `documentName`, `chunkIndex` and `pageNumber` for uploaded files. `id` is the document ID, so several results can share it.
+
+### Failures and limitations
+
+- If a batch fails, the chunks already stored are deleted. If that also fails (for example Qdrant stopped), they are hidden from search and listed as `incomplete`. Delete the record, or upload the same file again.
+- There is no separate database: lists are built by reading every chunk's payload, which gets slow with many documents. There is no paging or upload history, and the original file is not kept.
+- Duplicate detection compares exact bytes. An edited copy counts as a new document; delete the old one.
+- Uploads are processed during the request, and the duplicate check works within one server process.
+- There is no authentication. Anyone who can reach the server can upload, list and delete.
+
+### Common errors
+
+| Status | Cause |
+| --- | --- |
+| 400 | No file, empty file, wrong field name, not form-data |
+| 409 | Same file already indexed, or still being indexed |
+| 413 | Larger than `MAX_UPLOAD_MB` (10) |
+| 415 | Unsupported type, or content does not match the extension |
+| 422 | Corrupted, password-protected, scanned or textless file, or too long (2000 chunks) |
+| 502 / 503 | Qdrant or the embedding model is unavailable |
+
+Settings: `MAX_UPLOAD_MB`, `CHUNK_SIZE`, `CHUNK_OVERLAP` (at most half the size), `EMBEDDING_BATCH_SIZE`. Changing chunk settings affects new uploads only.
+
+## React frontend
+
+A React + Vite + Tailwind dashboard in `frontend/`. It talks to this backend only over HTTP.
+
+### Run both applications
+
+Requirements: Node.js 22.12 or newer, Docker (for Qdrant), and a Groq API key in the backend `.env`.
+
+```bash
+# Terminal 1: backend (from the project root)
+npm install
+docker compose up -d
+npm run dev              # http://localhost:3000
+
+# Terminal 2: frontend
+cd frontend
+npm install
+npm run dev              # http://localhost:5173
+```
+
+`npm run build` creates a production build in `frontend/dist`; `npm run preview` serves it.
+The preview server uses port 4173, so add `http://localhost:4173` to `CORS_ORIGINS` first.
+
+### Environment variables
+
+| Where | Variable | Default | Purpose |
+|---|---|---|---|
+| `frontend/.env` | `VITE_API_BASE_URL` | `http://localhost:3000` | Backend address. Visible in the browser, so never put secrets in `VITE_` variables |
+| `.env` | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Origins allowed to call the API from a browser |
+
+### Pages
+
+| Page | What it does | APIs used |
+|---|---|---|
+| Dashboard | Document and chunk counts, service status, recent documents | `GET /api/documents`, `GET /api/health`, `GET /api/vectors/health` |
+| AI Chat | General chat with memory (streaming), or questions about your documents with sources | `POST /api/ai/chat-stream`, `POST /api/ai/chat-with-history`, `GET`/`DELETE /api/ai/conversations/:id`, `POST /api/rag/ask` |
+| Documents | Drag-and-drop upload, search, delete | `POST /api/documents/upload`, `GET /api/documents`, `DELETE /api/documents/:id` |
+| Document details | Metadata and the stored text of each chunk | `GET /api/documents/:id`, `GET /api/documents/:id/chunks` |
+| Semantic Search | Closest passages with scores | `POST /api/vectors/search` |
+| API Playground | Try endpoints and see status, time and JSON | chat, prompt, content, RAG and search endpoints |
+| Settings | Chat preferences and read-only server information | `GET /api/ai/config`, `GET /api/ai/models`, `GET /api/rag/health` |
+
+### How the frontend is organised
+
+- `src/services/`: the only code that makes HTTP requests. `api.js` holds the Axios client and error handling.
+- `src/context/`: chat sessions, documents with the upload queue, and settings. Uploads and replies continue while you change pages.
+- `src/pages/` and `src/components/`: the screens and their reusable parts.
+
+### Backend additions for the frontend
+
+- `src/middleware/cors.middleware.js`: an allow list, so only your frontend's origin can read responses.
+- `GET /api/documents/:id/chunks`: returns `{ documentId, count, chunks: [{ chunkIndex, pageNumber, text }] }`, or 404.
+
+### Known limitations
+
+- Upload progress is real only while the file is being sent. Extraction, chunking, embedding and indexing happen in one request, so they are shown as one step.
+- Chat history is saved in this browser. The server's memory is lost when it restarts, and the app says so when you reopen such a conversation.
+- Ask documents answers each question on its own, searches all documents, and cannot stream. Broad requests such as "summarize the document" may find nothing, because only a few matching chunks are retrieved.
+- The backend has no conversation list or activity log, so those figures are not shown.
+- Replies support only simple formatting (code blocks, headings, lists, bold). Tables appear as plain text.
+- There is no authentication. Do not expose either application to the internet.
+
 ## Testing with Postman
 
 1. Start the server with `npm run dev`.
@@ -954,13 +1159,15 @@ genai-phase4/
 │   ├── config/
 │   │   ├── groq.js
 │   │   ├── chat.js
+│   │   ├── documents.js
 │   │   ├── qdrant.js
 │   │   └── llm.js
 │   ├── routes/
 │   │   ├── api.routes.js
 │   │   ├── ai.routes.js
 │   │   ├── vector.routes.js
-│   │   └── rag.routes.js
+│   │   ├── rag.routes.js
+│   │   └── document.routes.js
 │   ├── controllers/
 │   │   ├── api.controller.js
 │   │   ├── ai.controller.js
@@ -968,13 +1175,17 @@ genai-phase4/
 │   │   ├── content.controller.js
 │   │   ├── chat.controller.js
 │   │   ├── vector.controller.js
-│   │   └── rag.controller.js
+│   │   ├── rag.controller.js
+│   │   └── document.controller.js
 │   ├── services/
 │   │   ├── ai.service.js
 │   │   ├── chat.service.js
 │   │   ├── embedding.service.js
 │   │   ├── vector.service.js
 │   │   ├── rag.service.js
+│   │   ├── extraction.service.js
+│   │   ├── chunking.service.js
+│   │   ├── document.service.js
 │   │   └── prompt-chain.service.js
 │   ├── store/
 │   │   └── conversation.store.js
@@ -993,7 +1204,9 @@ genai-phase4/
 │   ├── chat.test.js
 │   ├── stream.test.js
 │   ├── vector.test.js
-│   └── rag.test.js
+│   ├── rag.test.js
+│   ├── chunking.test.js
+│   └── document.test.js
 ├── server.js
 ├── docker-compose.yml
 ├── .env
@@ -1007,6 +1220,7 @@ genai-phase4/
 ├── LESSON6.md
 ├── LESSON7.md
 ├── LESSON8.md
+├── LESSON9.md
 └── README.md
 ```
 
@@ -1038,6 +1252,14 @@ genai-phase4/
 | `src/services/rag.service.js`        | Retrieval, generation and health                            |
 | `src/controllers/rag.controller.js`  | Validates RAG requests                                      |
 | `src/routes/rag.routes.js`           | `/api/rag` routes                                           |
+| `src/config/documents.js`            | Upload and chunking settings                                |
+| `src/middleware/upload.middleware.js` | Reads the uploaded file                                    |
+| `src/services/extraction.service.js` | Gets text from PDF, DOCX and TXT                            |
+| `src/services/chunking.service.js`   | Splits text into chunks                                     |
+| `src/services/document.service.js`   | Ingestion and document management                           |
+| `src/controllers/document.controller.js` | Validates document requests                             |
+| `src/routes/document.routes.js`      | `/api/documents` routes                                     |
+| `test/chunking.test.js`, `test/document.test.js` | Automated tests                                 |
 | `test/rag.test.js`                   | Automated RAG tests                                         |
 | `test/vector.test.js`                | Automated vector tests                                      |
 | `test/chat.test.js`                  | Automated chat tests                                        |

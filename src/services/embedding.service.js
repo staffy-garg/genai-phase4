@@ -42,28 +42,35 @@ async function getExtractor() {
   }
 }
 
-// Returns an array of 384 numbers that represents the meaning of the text.
-export async function embedText(text) {
-  if (typeof text !== 'string' || text.trim() === '') {
+// Embeds several texts in one model run. Returns one array of 384 numbers each.
+export async function embedTexts(texts) {
+  if (texts.length === 0 || !texts.every((text) => typeof text === 'string' && text.trim() !== '')) {
     throw new AppError(400, 'Text to embed must be a non-empty string');
   }
 
   const extractor = await getExtractor();
 
-  let vector;
+  let values;
   try {
     // pooling: average the token vectors into one. normalize: make its length 1.
-    const output = await extractor(text, { pooling: 'mean', normalize: true });
-    vector = Array.from(output.data); // Float32Array -> ordinary array
+    const output = await extractor(texts, { pooling: 'mean', normalize: true });
+    values = Array.from(output.data); // Float32Array -> ordinary array
   } catch (error) {
     console.error(`Embedding failed: ${error.message}`);
     throw new AppError(500, 'Could not create an embedding', { expose: true });
   }
 
-  if (vector.length !== VECTOR_SIZE || !vector.every(Number.isFinite)) {
-    console.error(`Unexpected embedding: ${vector.length} values, expected ${VECTOR_SIZE}`);
+  // The values for all texts arrive in one long list, 384 per text.
+  if (values.length !== texts.length * VECTOR_SIZE || !values.every(Number.isFinite)) {
+    console.error(`Unexpected embedding: ${values.length} values for ${texts.length} text(s)`);
     throw new AppError(500, 'The embedding model returned an unexpected result', { expose: true });
   }
 
+  return texts.map((_, i) => values.slice(i * VECTOR_SIZE, (i + 1) * VECTOR_SIZE));
+}
+
+// Returns an array of 384 numbers that represents the meaning of the text.
+export async function embedText(text) {
+  const [vector] = await embedTexts([text]);
   return vector;
 }
