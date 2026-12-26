@@ -1,0 +1,902 @@
+# Generative AI Learning – Phase 4
+
+A small Express 5 API. Lesson 1 covers Express fundamentals; Lesson 2 adds AI chat using the Groq API; Lesson 3 adds model and generation settings; Lesson 4 adds prompt engineering. See [LESSON2.md](LESSON2.md), [LESSON3.md](LESSON3.md) and [LESSON4.md](LESSON4.md) for explanations, exercises and quizzes.
+
+## Installation
+
+You need Node.js 22 or newer, and Docker (for Lesson 7).
+
+```bash
+npm install
+```
+
+If `.env` does not exist, copy it from the example:
+
+```bash
+cp .env.example .env
+```
+
+| Variable       | Used in  | Purpose                       |
+| -------------- | -------- | ----------------------------- |
+| `PORT`         | Lesson 1 | Server port (default `3000`)  |
+| `GROQ_API_KEY` | Lesson 2 | Your secret Groq API key      |
+| `GROQ_MODEL`   | Lesson 2 | The Groq model to use         |
+
+Create a key at https://console.groq.com/keys. Choose a model from https://console.groq.com/docs/models and check it against https://console.groq.com/docs/deprecations (for example `openai/gpt-oss-20b` or `openai/gpt-oss-120b`, current in December 2026).
+
+Never commit `.env`. It is already listed in `.gitignore`.
+
+Optional Lesson 3 settings (the built-in default applies when a variable is missing or empty):
+
+| Variable                             | Default | Allowed                  | Purpose                               |
+| ------------------------------------ | ------- | ------------------------ | ------------------------------------- |
+| `GROQ_DEFAULT_TEMPERATURE`           | `0.7`   | 0 to 2                   | Temperature when a request omits it   |
+| `GROQ_DEFAULT_MAX_COMPLETION_TOKENS` | `2048`  | 1 to the limit below     | Token cap when a request omits it     |
+| `GROQ_DEFAULT_TOP_P`                 | `1`     | 0 to 1                   | Top-p when a request omits it         |
+| `GROQ_MAX_COMPLETION_TOKENS_LIMIT`   | `8192`  | 1 or more                | Largest value a request may ask for   |
+
+If the limit is below 2048, the default token cap is lowered to match it. Restart the server after editing `.env`.
+
+## Generation parameters
+
+**Temperature (0 to 2)** controls how adventurous word choice is. The model has a list of likely next tokens, each with a probability. A low temperature favours the most likely ones, giving focused and repeatable answers (good for facts and code). A high temperature gives less likely ones more chance, giving varied answers (good for brainstorming), with more risk of nonsense. `0` is the most repeatable, but identical output is still not guaranteed.
+
+**Max completion tokens** is the most the model may generate for one reply. A token is a word or part of a word. It is a ceiling, not a target: asking for 500 does not make the answer 500 tokens long. `gpt-oss` models reason before answering and that reasoning counts too, so a very small cap can leave no room for an answer (you get a 422). If `usage.completionTokens` equals your cap, the answer was probably cut off.
+
+**Top-p (0 to 1)** limits which tokens can be picked. With `0.1`, only the most likely tokens that together make up 10% of the probability are considered. With `1`, all are considered.
+
+Temperature and top-p both control randomness. Change one at a time so you can tell which had the effect.
+
+## Running the project
+
+```bash
+npm run dev    # development: restarts automatically when you save a file
+npm start      # normal run
+```
+
+The server runs at `http://localhost:3000`. nodemon does not watch `.env`, so restart the server after changing it.
+
+## Response format
+
+Success:
+
+```json
+{ "success": true, "data": {} }
+```
+
+Error:
+
+```json
+{ "success": false, "error": { "statusCode": 400, "message": "..." } }
+```
+
+## API endpoints
+
+| Method | Path             | Description                          |
+| ------ | ---------------- | ------------------------------------ |
+| GET    | `/`              | Welcome message                      |
+| GET    | `/api/health`    | Server status and timestamp          |
+| GET    | `/api/about`     | Name, version and technology stack   |
+| POST   | `/api/message`   | Echoes your message                  |
+| POST   | `/api/summarize` | Counts characters and words          |
+| POST   | `/api/ai/chat`   | Asks the Groq model a question       |
+| GET    | `/api/ai/models` | Lists models available to your key   |
+| GET    | `/api/ai/config` | Shows the current AI settings        |
+| POST   | `/api/ai/prompt-test`   | Tries your own system prompt  |
+| POST   | `/api/ai/template-test` | Uses a ready-made template    |
+| POST   | `/api/ai/prompt-chain`  | Extracts points, then summarizes them |
+| POST   | `/api/ai/content-generator` | Writes content for a topic, tone and audience |
+| POST   | `/api/ai/chat-with-history` | Chat that remembers earlier messages |
+| POST   | `/api/ai/chat-stream` | Like chat with history, but streams the reply |
+| GET    | `/api/ai/conversations/:id` | Shows a conversation |
+| POST   | `/api/vectors/index`  | Stores documents and their embeddings |
+| POST   | `/api/vectors/search` | Finds documents by meaning |
+| GET    | `/api/vectors/health` | Checks that Qdrant is reachable |
+| DELETE | `/api/ai/conversations/:id` | Deletes a conversation |
+
+### GET /
+
+```json
+{ "success": true, "data": { "message": "Welcome to the Generative AI Learning API" } }
+```
+
+### GET /api/health
+
+```json
+{ "success": true, "data": { "status": "ok", "timestamp": "2026-01-01T10:00:00.000Z" } }
+```
+
+### GET /api/about
+
+```json
+{
+  "success": true,
+  "data": {
+    "name": "genai-phase4",
+    "version": "1.0.0",
+    "techStack": ["Node.js", "Express 5", "JavaScript (ES Modules)", "Groq API", "dotenv", "nodemon"]
+  }
+}
+```
+
+### POST /api/message
+
+Request:
+
+```json
+{ "message": "Hello" }
+```
+
+Response:
+
+```json
+{ "success": true, "data": { "reply": "You said: Hello" } }
+```
+
+### POST /api/summarize
+
+This is a practice endpoint. It counts text and does not summarize it.
+
+Request:
+
+```json
+{ "text": "Express makes APIs simple" }
+```
+
+Response:
+
+```json
+{ "success": true, "data": { "characterCount": 25, "wordCount": 4 } }
+```
+
+`characterCount` includes spaces. An emoji usually counts as one character, but some emoji are built from several and count as more.
+
+### POST /api/ai/chat
+
+Only `message` is required (trimmed, at most 4000 characters).
+
+| Field                 | Type         | Range              |
+| --------------------- | ------------ | ------------------ |
+| `message`             | string       | 1 to 4000 characters |
+| `temperature`         | number       | 0 to 2             |
+| `maxCompletionTokens` | whole number | 1 to 8192 (configurable) |
+| `topP`                | number       | 0 to 1             |
+
+Any other field, `null`, or a number sent as a string (`"0.7"`) returns 400. This catches typos such as `max_tokens`.
+
+Request:
+
+```json
+{
+  "message": "Explain RAG in simple words",
+  "temperature": 0.7,
+  "maxCompletionTokens": 500,
+  "topP": 1
+}
+```
+
+Response (token counts vary):
+
+```json
+{
+  "success": true,
+  "data": {
+    "message": "Explain RAG in simple words",
+    "reply": "(text generated by the model)",
+    "model": "openai/gpt-oss-120b",
+    "usage": { "promptTokens": 101, "completionTokens": 240, "totalTokens": 341 },
+    "parameters": { "temperature": 0.7, "maxCompletionTokens": 500, "topP": 1 }
+  }
+}
+```
+
+`parameters` shows the values actually used. `usage` comes from Groq and is `null` if Groq sends none. `promptTokens` includes the system prompt and formatting added around your message.
+
+### GET /api/ai/config
+
+No API key is needed, and the key is never returned.
+
+```json
+{
+  "success": true,
+  "data": {
+    "provider": "Groq",
+    "model": "openai/gpt-oss-120b",
+    "defaultTemperature": 0.7,
+    "defaultMaxCompletionTokens": 2048,
+    "defaultTopP": 1
+  }
+}
+```
+
+### GET /api/ai/models
+
+```json
+{
+  "success": true,
+  "data": {
+    "count": 1,
+    "models": [
+      {
+        "id": "openai/gpt-oss-120b",
+        "ownedBy": "OpenAI",
+        "active": true,
+        "contextWindow": 131072,
+        "maxCompletionTokens": 65536
+      }
+    ]
+  }
+}
+```
+
+The list also includes speech and safety models, which do not work with the chat endpoint.
+
+### Errors
+
+| Status | When                                                              |
+| ------ | ----------------------------------------------------------------- |
+| 400    | Missing field, wrong type or range, unsupported field, or bad JSON |
+| 404    | Unknown route or wrong method                                     |
+| 413    | Body larger than 100 KB, or too large for Groq                    |
+| 422    | Token cap used up before any answer was written                   |
+| 429    | Groq rate limit reached (see the `Retry-After` header)            |
+| 500    | Unexpected server error                                           |
+| 502    | Groq rejected the key, denied access, failed, or sent no reply    |
+| 503    | Missing configuration, model unavailable, or Groq unreachable     |
+| 504    | Groq took too long to respond                                     |
+
+Example: sending `{ "message": "   " }` to `/api/message` returns:
+
+```json
+{ "success": false, "error": { "statusCode": 400, "message": "Field \"message\" must not be empty" } }
+```
+
+## Prompt engineering
+
+A **prompt** is the text you give a model. **Prompt engineering** means writing it so the model is more likely to do what you want: say the task, give the context, set limits, describe the output, then test and revise. It improves the odds; it guarantees nothing.
+
+### How system prompts work
+
+Each request sends two messages. The **system** message is the developer's instructions; the **user** message is the input for this request. The model reads both and gives the system message priority, but not absolutely. It remembers nothing between requests.
+
+### Techniques
+
+Each example body works with `POST /api/ai/prompt-test`.
+
+**Zero-shot**: ask with no examples.
+
+```json
+{ "systemPrompt": "You are a helpful assistant.", "message": "Translate 'good morning' into French." }
+```
+
+**Few-shot**: show examples of input and output so the model copies the pattern. The `sentiment_analyzer` template does this.
+
+```json
+{ "systemPrompt": "Turn product names into hashtags.\nBlue Water Bottle -> #BlueWaterBottle\nSmart Desk Lamp -> #SmartDeskLamp", "message": "Wireless Phone Charger" }
+```
+
+**Role**: say who the model should be.
+
+```json
+{ "systemPrompt": "You are an experienced Node.js teacher.", "message": "Explain Express middleware." }
+```
+
+**Context**: give background the model cannot know.
+
+```json
+{ "systemPrompt": "The reader knows PHP but has never used Node.js. The team uses Express 5.", "message": "How are routes defined?" }
+```
+
+**Instruction**: state the steps to follow.
+
+```json
+{ "systemPrompt": "First define the term. Then give one example. Then list two common mistakes.", "message": "Environment variables" }
+```
+
+**Structured output**: describe the shape you want.
+
+```json
+{ "systemPrompt": "Reply with JSON only: {\"language\": string, \"difficulty\": \"easy\" | \"medium\" | \"hard\"}", "message": "Recursion in JavaScript", "temperature": 0 }
+```
+
+**Constraint**: set limits.
+
+```json
+{ "systemPrompt": "Answer in at most 30 words. Do not use jargon.", "message": "What is an API?" }
+```
+
+**Prompt chaining**: split a job into steps, each with its own prompt. See below.
+
+Wording alone does not guarantee valid JSON or true statements. Code that uses JSON output must parse it inside `try/catch` and check its fields. Groq also offers a `response_format` option for JSON, which this project does not use yet. Check important facts against a trusted source.
+
+### How prompt chaining works
+
+`POST /api/ai/prompt-chain` makes two Groq calls:
+
+1. `extract_points`: your `text` goes in, bullet points come out.
+2. `summarize_points`: **the actual output of step 1** goes in, a summary comes out.
+
+If step 1 fails, step 2 does not run. The error message names the failed step. A step with `"finishReason": "length"` was cut off, so anything built on it may be incomplete. A chain uses two requests from your rate limit, and `maxCompletionTokens` applies to each step.
+
+### Templates
+
+| Name                    | Purpose                                   |
+| ----------------------- | ----------------------------------------- |
+| `general_assistant`     | Everyday questions                        |
+| `coding_assistant`      | Explains and writes code                  |
+| `text_summarizer`       | Summarizes text in up to 3 sentences      |
+| `sentiment_analyzer`    | Positive, negative, neutral or mixed      |
+| `information_extractor` | People, organizations, dates, locations   |
+| `technical_tutor`       | Step-by-step teaching                     |
+
+They live in [src/prompts/templates.js](src/prompts/templates.js).
+
+## Security considerations
+
+- **Prompt injection**: text from a user can contain instructions ("ignore the above..."). Some templates tell the model to treat it as data. This lowers the risk but does not remove it.
+- **Treat replies as untrusted.** This project only returns them as text and never runs generated code. Do not `eval` a reply, and escape it before showing it in a web page.
+- **System prompts are not secret storage.** A model can be talked into repeating them.
+- **`/prompt-test` accepts any system prompt**, so anyone who can reach it can use your quota for anything. It is a local learning tool. Add authentication and rate limiting before putting it online.
+- **Limits**: system prompt 2000 characters; message and chain text 4000.
+- Callers cannot set the model or API key: unknown fields are rejected.
+
+## Prompt endpoints
+
+All three accept the optional `temperature`, `maxCompletionTokens` and `topP`.
+
+### POST /api/ai/prompt-test
+
+```json
+{
+  "systemPrompt": "You are an experienced Node.js teacher.",
+  "message": "Explain Express middleware.",
+  "temperature": 0.7,
+  "maxCompletionTokens": 500
+}
+```
+
+Response (shortened reply):
+
+```json
+{
+  "success": true,
+  "data": {
+    "systemPrompt": "You are an experienced Node.js teacher.",
+    "message": "Explain Express middleware.",
+    "reply": "Express middleware are functions that...",
+    "model": "openai/gpt-oss-120b",
+    "usage": { "promptTokens": 89, "completionTokens": 125, "totalTokens": 214 },
+    "finishReason": "stop",
+    "parameters": { "temperature": 0.7, "maxCompletionTokens": 500, "topP": 1 }
+  }
+}
+```
+
+### POST /api/ai/template-test
+
+```json
+{ "template": "coding_assistant", "message": "Explain JavaScript promises." }
+```
+
+The response matches `/prompt-test`, with `template` in place of `systemPrompt`. An unknown name returns 400 with the list of valid names.
+
+### POST /api/ai/prompt-chain
+
+```json
+{ "text": "Our team moved to Express 5 last month. Async errors now reach the error handler. Tests passed." }
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "text": "...",
+    "model": "openai/gpt-oss-120b",
+    "steps": [
+      { "step": 1, "name": "extract_points", "output": "- ...", "finishReason": "stop", "usage": {} },
+      { "step": 2, "name": "summarize_points", "output": "...", "finishReason": "stop", "usage": {} }
+    ],
+    "summary": "...",
+    "parameters": { "temperature": 0.7, "maxCompletionTokens": 2048, "topP": 1 }
+  }
+}
+```
+
+### Postman tests for Lesson 4
+
+Use **POST**, **Body -> raw -> JSON**, and `http://localhost:3000/api/ai/...`.
+
+| Test                 | Path             | Body                                                                 | Expected |
+| -------------------- | ---------------- | -------------------------------------------------------------------- | -------- |
+| Custom system prompt | `/prompt-test`   | `{"systemPrompt": "You are a poet.", "message": "Describe Node.js"}` | 200      |
+| Coding assistant     | `/template-test` | `{"template": "coding_assistant", "message": "Explain promises."}`   | 200      |
+| Summarizer           | `/template-test` | `{"template": "text_summarizer", "message": "(paste a paragraph)"}`  | 200      |
+| Sentiment analyzer   | `/template-test` | `{"template": "sentiment_analyzer", "message": "Great but slow."}`   | 200      |
+| Unknown template     | `/template-test` | `{"template": "chef", "message": "Hi"}`                              | 400      |
+| Empty prompt         | `/prompt-test`   | `{"systemPrompt": "  ", "message": "Hi"}`                            | 400      |
+| Empty message        | `/prompt-test`   | `{"systemPrompt": "Be brief.", "message": ""}`                       | 400      |
+| Prompt chaining      | `/prompt-chain`  | `{"text": "(paste a paragraph)"}`                                    | 200      |
+| Invalid temperature  | `/prompt-test`   | `{"systemPrompt": "Be brief.", "message": "Hi", "temperature": 5}`   | 400      |
+| Long input           | `/template-test` | a `message` longer than 4000 characters                              | 400      |
+
+For the long input test, in Postman open **Scripts -> Pre-request**, add `pm.variables.set('long', 'a'.repeat(4001));` and use `{"template": "general_assistant", "message": "{{long}}"}` as the body.
+
+## Content generator
+
+### POST /api/ai/content-generator
+
+```json
+{
+  "contentType": "linkedin_post",
+  "topic": "Why businesses need a modern website",
+  "tone": "professional",
+  "targetAudience": "small business owners"
+}
+```
+
+| Field            | Required | Allowed |
+| ---------------- | -------- | ------- |
+| `contentType`    | yes      | `linkedin_post`, `blog_post`, `email`, `tweet`, `product_description`, `ad_copy` |
+| `topic`          | yes      | up to 500 characters |
+| `tone`           | yes      | `professional`, `friendly`, `casual`, `persuasive`, `informative`, `enthusiastic` |
+| `targetAudience` | yes      | up to 200 characters |
+
+`temperature`, `maxCompletionTokens` and `topP` are optional.
+
+Response (shortened):
+
+```json
+{
+  "success": true,
+  "data": {
+    "content": "(generated text)",
+    "model": "openai/gpt-oss-120b",
+    "contentType": "linkedin_post",
+    "tone": "professional",
+    "targetAudience": "small business owners",
+    "usage": { "promptTokens": 0, "completionTokens": 0, "totalTokens": 0 },
+    "finishReason": "stop",
+    "parameters": { "temperature": 0.7, "maxCompletionTokens": 2048, "topP": 1 }
+  }
+}
+```
+
+Length limits in the prompts are requests to the model, not guarantees. Check the content, including any factual claims, before publishing it. Add types or tones in [src/prompts/content.js](src/prompts/content.js).
+
+## Conversational memory (Lesson 5)
+
+A model remembers nothing between requests. "Memory" means the server keeps the messages and **sends them again** every time. [LESSON5.md](LESSON5.md) explains the code.
+
+### POST /api/ai/chat-with-history
+
+```json
+{ "conversationId": null, "message": "My name is Rahul. I am learning Node.js." }
+```
+
+Leave `conversationId` out, or send `null`, to start a conversation. Send the returned ID to continue it. `message` is required (up to 4000 characters). `temperature`, `maxCompletionTokens` and `topP` are optional.
+
+```json
+{
+  "success": true,
+  "data": {
+    "conversationId": "3f2b8c1e-5a47-4d0e-9c1b-7e2a6f4d9b10",
+    "message": "My name is Rahul. I am learning Node.js.",
+    "reply": "(generated text)",
+    "model": "openai/gpt-oss-120b",
+    "usage": { "promptTokens": 0, "completionTokens": 0, "totalTokens": 0 },
+    "finishReason": "stop",
+    "historyLength": 2,
+    "parameters": { "temperature": 0.7, "maxCompletionTokens": 2048, "topP": 1 }
+  }
+}
+```
+
+### GET /api/ai/conversations/:id
+
+```json
+{
+  "success": true,
+  "data": {
+    "conversationId": "3f2b8c1e-5a47-4d0e-9c1b-7e2a6f4d9b10",
+    "createdAt": "2026-12-25T10:00:00.000Z",
+    "updatedAt": "2026-12-25T10:00:02.000Z",
+    "messageCount": 2,
+    "messages": [
+      { "role": "user", "content": "My name is Rahul. I am learning Node.js." },
+      { "role": "assistant", "content": "Nice to meet you, Rahul!" }
+    ]
+  }
+}
+```
+
+### DELETE /api/ai/conversations/:id
+
+```json
+{ "success": true, "data": { "conversationId": "3f2b8c1e-5a47-4d0e-9c1b-7e2a6f4d9b10", "deleted": true } }
+```
+
+### Errors
+
+`400` invalid message or ID, `404` conversation not found, `409` the conversation is still waiting for a reply, `429` rate limit. Other Groq errors are as listed under [Errors](#errors). A failed request stores nothing.
+
+### Settings
+
+| Variable                    | Default | Meaning |
+| --------------------------- | ------- | ------- |
+| `CHAT_SYSTEM_PROMPT`        | built in | The system prompt for conversations |
+| `CHAT_MAX_HISTORY_MESSAGES` | `20`    | Stored messages per conversation (10 exchanges) |
+| `CHAT_MAX_HISTORY_CHARS`    | `24000` | Stored characters per conversation (the latest exchange is always kept) |
+| `CHAT_MAX_CONVERSATIONS`    | `1000`  | Least recently used conversations are removed above this |
+
+### Limitations of in-memory storage
+
+- Everything is lost when the server restarts, including each time `npm run dev` reloads after a code change.
+- Several server instances would not share conversations.
+- Old messages are dropped, so the model forgets them.
+- There are no user accounts: anyone who has a conversation ID can read or delete it.
+
+### Test in Postman
+
+1. **POST** `http://localhost:3000/api/ai/chat-with-history` with `{"message": "My name is Rahul."}`. Copy `conversationId`.
+2. POST again with `{"conversationId": "PASTE-ID", "message": "What is my name?"}`. The reply should use it.
+3. **GET** `/api/ai/conversations/PASTE-ID`: four messages (200).
+4. **DELETE** the same URL (200), then GET it again (404).
+5. Try `{"message": ""}` (400) and `{"message": "Hi", "conversationId": "abc"}` (400).
+
+Automated tests (no API key or tokens needed): `npm test`.
+
+## Streaming (Lesson 6)
+
+**Streaming** means sending the reply piece by piece while the model is still writing it, so the reader sees text sooner. It does not make the whole reply finish sooner.
+
+| | Normal (`/chat-with-history`) | Streaming (`/chat-stream`) |
+| --- | --- | --- |
+| Response | One JSON object at the end | Many small events |
+| Content-Type | `application/json` | `text/event-stream` |
+| Errors | HTTP status code | Status code before the first piece; an `error` event after |
+
+**Server-Sent Events (SSE)** is a simple text format for sending events from server to client over one open HTTP response. Each event has a name, a line of data, and a blank line:
+
+```text
+event: message
+data: {"content":"Hello"}
+
+```
+
+The browser's `EventSource` only sends GET requests, so a frontend would read this POST endpoint with `fetch` and a stream reader.
+
+### How the pieces travel
+
+1. The controller validates the request and the service loads the history.
+2. The service calls Groq with `stream: true`. Groq replies with a stream of chunks.
+3. `for await (const chunk of stream)` handles each chunk as it arrives, and takes `chunk.choices[0]?.delta?.content`.
+4. Each piece of text is added to the full reply **and** written to your response with `res.write()`.
+5. When Groq reports `finish_reason: "stop"`, the full reply is saved and a `done` event is sent.
+
+### POST /api/ai/chat-stream
+
+The request is the same as for `/chat-with-history`:
+
+```json
+{ "conversationId": null, "message": "Explain Generative AI with practical examples." }
+```
+
+Response:
+
+```text
+event: conversation
+data: {"conversationId":"262260dd-fbbf-476c-955d-2f7c978a32bb"}
+
+event: message
+data: {"content":"Generative"}
+
+event: message
+data: {"content":" AI"}
+
+event: done
+data: {"done":true,"model":"openai/gpt-oss-120b","finishReason":"stop","usage":{"promptTokens":114,"completionTokens":307,"totalTokens":421},"saved":true,"historyLength":2}
+```
+
+- `saved: false` means the reply was cut off by `maxCompletionTokens` (`finishReason: "length"`) and was not stored. If that was a new conversation, its ID does not exist. (The non-streaming endpoint does store cut-off replies.)
+- An error after streaming starts looks like `event: error` with `data: {"statusCode":502,"message":"..."}`.
+- A stream is complete only if it ends with `done`. Treat anything else as incomplete.
+- If the client disconnects, the request to Groq is cancelled and nothing is saved.
+
+### Test with curl
+
+`-N` turns off curl's buffering so you see events as they arrive.
+
+macOS, Linux or Git Bash:
+
+```bash
+curl -N http://localhost:3000/api/ai/chat-stream \
+  -H "Content-Type: application/json" \
+  -d '{"message": "Explain Generative AI with practical examples."}'
+```
+
+Windows PowerShell (use `curl.exe`, and put the body in a file to avoid quoting problems):
+
+```powershell
+'{"message": "Explain Generative AI with practical examples."}' | Set-Content body.json -Encoding ascii
+curl.exe -N http://localhost:3000/api/ai/chat-stream -H "Content-Type: application/json" -d "@body.json"
+```
+
+To continue, add `"conversationId": "PASTE-ID"` to the body. Press Ctrl+C during a reply to test a disconnect.
+
+### Test with Postman
+
+Send **POST** `http://localhost:3000/api/ai/chat-stream` with **Body -> raw -> JSON**. Recent desktop versions list SSE events as they arrive; older ones may show everything at the end, so use curl to see the timing.
+
+### Troubleshooting
+
+| Problem | Likely cause and fix |
+| --- | --- |
+| Everything appears at once | The client or a proxy is buffering. Use `curl -N`; turn off proxy buffering and compression |
+| 404 Route not found | The server is running old code. Restart it |
+| 409 | That conversation is still receiving a reply |
+| 404 Conversation not found | The server restarted, or the earlier reply was not saved |
+| 422 or `saved: false` | Increase `maxCompletionTokens` |
+| 429 | Groq rate limit. Wait, then retry |
+| 502 / 503 before any event | Check the API key, model and network |
+| `error` event with 504 | No data for 30 seconds (`STREAM_IDLE_TIMEOUT_MS`) |
+
+## Embeddings and semantic search (Lesson 7)
+
+- An **embedding** is a list of numbers (here 384) that represents the meaning of a text. Texts with similar meaning get similar lists.
+- A **vector database** stores those lists and quickly finds the ones closest to a given list.
+- **Semantic search** finds text by meaning, not by matching words. "How can I take a vacation?" finds a sentence about "annual leave".
+- **Transformers.js** runs the embedding model inside Node.js on your machine: no API key or per-request cost, and your text is not sent to an embedding provider.
+- **Qdrant** is a vector database you can run locally with Docker. It stores each vector with its data and searches by similarity.
+
+Groq is still the only LLM provider, and these endpoints do not call it. This is not yet RAG: search returns stored text, it does not write an answer.
+
+### Start Qdrant
+
+Start Docker Desktop, then from the project folder:
+
+```bash
+docker compose up -d     # start
+docker compose ps        # check
+docker compose down      # stop; data is kept
+docker compose down -v   # stop and DELETE all stored vectors
+```
+
+The dashboard is at http://localhost:6333/dashboard. Qdrant only listens on your own machine because it has no password.
+
+The first embedding request downloads the model (under 100 MB) and takes several seconds or more. It is cached inside `node_modules`, so reinstalling may download it again.
+
+### How text is stored and searched
+
+```text
+INDEX:  text -> tokens -> model -> one vector per token -> average (mean pooling)
+             -> scale to length 1 (normalize) -> 384 numbers -> Qdrant (with the text as "payload")
+
+SEARCH: query -> same model -> 384 numbers -> Qdrant compares angles (cosine) -> closest first
+```
+
+The same model must be used for indexing and searching. If you change models, index everything again in a new collection.
+
+### POST /api/vectors/index
+
+```json
+{
+  "documents": [
+    { "id": "doc-1", "text": "Employees can apply for annual leave through their manager.", "category": "HR Policy" },
+    { "id": "doc-2", "text": "Employees receive salary on the last working day of each month.", "category": "Payroll Policy" },
+    { "id": "doc-3", "text": "Employees can work remotely with manager approval.", "category": "Work Policy" }
+  ]
+}
+```
+
+```json
+{ "success": true, "data": { "indexed": 3, "ids": ["doc-1", "doc-2", "doc-3"] } }
+```
+
+1 to 50 documents; `id` up to 200 characters, `text` up to 1000, `category` optional (up to 100). Indexing an existing ID replaces that record. If an ID repeats in one request, the last one wins.
+
+### POST /api/vectors/search
+
+```json
+{ "query": "How can I take a vacation?", "limit": 3 }
+```
+
+```json
+{
+  "success": true,
+  "data": {
+    "query": "How can I take a vacation?",
+    "count": 3,
+    "results": [
+      { "id": "doc-1", "text": "Employees can apply for annual leave through their manager.", "category": "HR Policy", "score": 0.27 },
+      { "id": "doc-2", "text": "Employees receive salary on the last working day of each month.", "category": "Payroll Policy", "score": 0.11 },
+      { "id": "doc-3", "text": "Employees can work remotely with manager approval.", "category": "Work Policy", "score": 0.04 }
+    ]
+  }
+}
+```
+
+`limit` is 1 to 20 (default 3). Higher scores are more similar; a score is not a percentage or a probability.
+
+**Search returns the closest documents even when none is relevant.** "How do I bake a chocolate cake?" returned a leave policy with a score of 0.03. A collection with no documents returns `"count": 0`.
+
+### GET /api/vectors/health
+
+```json
+{ "success": true, "data": { "status": "ok", "qdrant": "reachable", "collectionExists": true } }
+```
+
+It checks Qdrant only, not the embedding model. It returns 503 when Qdrant is unreachable.
+
+### Test in Postman
+
+1. `docker compose up -d`, then `npm run dev`.
+2. **GET** `http://localhost:3000/api/vectors/health` (200).
+3. **POST** `/api/vectors/index` with the body above (**Body -> raw -> JSON**). Send it twice: there are still 3 documents.
+4. **POST** `/api/vectors/search` with "How can I take a vacation?", "When do I get paid?" and "Can I work from home?".
+5. Errors: `{"query": ""}` (400), `{"query": "x", "limit": 100}` (400), `{"documents": [{"text": "no id"}]}` (400).
+6. `docker compose stop`, then check health (503). Start again with `docker compose start`.
+
+| Status | Meaning |
+| --- | --- |
+| 400 | Invalid input |
+| 404 | Collection not found: index documents first |
+| 500 | The model failed or returned the wrong size |
+| 502 | Qdrant rejected the request |
+| 503 | Qdrant is not reachable, or the model could not load |
+| 504 | Qdrant timed out |
+
+Settings: `QDRANT_URL` (default `http://localhost:6333`) and `QDRANT_COLLECTION` (default `documents`).
+
+The indexing endpoint has no authentication: anyone who can reach the server can add or overwrite documents.
+
+## Testing with Postman
+
+1. Start the server with `npm run dev`.
+2. In Postman, create a new request.
+3. For GET endpoints, choose **GET**, enter for example `http://localhost:3000/api/health`, and click **Send**.
+4. For POST endpoints, choose **POST** and enter the URL. Open **Body**, select **raw**, choose **JSON** from the dropdown, type the request body, and click **Send**.
+5. Try the error cases:
+
+| Request                    | Body               | Expected |
+| -------------------------- | ------------------ | -------- |
+| POST `/api/message`        | `{}`               | 400      |
+| POST `/api/message`        | `{"message": 123}` | 400      |
+| POST `/api/summarize`      | `{"text": ""}`     | 400      |
+| POST `/api/summarize`      | `{"text": `        | 400      |
+| GET `/api/unknown`         | none               | 404      |
+| POST `/api/ai/chat`        | `{"message": "What is an LLM?"}` | 200 |
+| POST `/api/ai/chat`        | `{"message": ""}`  | 400      |
+| POST `/api/ai/chat`        | `{}`               | 400      |
+| POST `/api/ai/chat`        | `{"message": 42}`  | 400      |
+| GET `/api/ai/models`       | none               | 200      |
+
+Lesson 3 tests. Each POST goes to `/api/ai/chat`:
+
+| Test                  | Body                                                  | Expected |
+| --------------------- | ----------------------------------------------------- | -------- |
+| Normal request        | `{"message": "Explain RAG"}`                          | 200      |
+| Temperature 0         | `{"message": "Name a pet cafe", "temperature": 0}`    | 200      |
+| Temperature 0.7       | `{"message": "Name a pet cafe", "temperature": 0.7}`  | 200      |
+| Temperature maximum   | `{"message": "Name a pet cafe", "temperature": 2}`    | 200      |
+| Invalid temperature   | `{"message": "Hi", "temperature": 2.5}`               | 400      |
+| Invalid top-p         | `{"message": "Hi", "topP": 1.5}`                      | 400      |
+| Missing message       | `{"temperature": 0.5}`                                | 400      |
+| Invalid token count   | `{"message": "Hi", "maxCompletionTokens": 0}`         | 400      |
+| Cap too small         | `{"message": "Explain RAG", "maxCompletionTokens": 10}` | 422    |
+
+Then send **GET** `/api/ai/config` and **GET** `/api/ai/models`; both should return 200.
+
+To see the configuration errors, change `.env`, **restart the server**, and send a valid chat request. Restore the value afterwards.
+
+| Change in `.env`                          | Expected |
+| ----------------------------------------- | -------- |
+| `GROQ_API_KEY=wrong-key` (made-up value; Groq rejects it) | 502 |
+| `GROQ_API_KEY=` (empty)                   | 503      |
+| `GROQ_MODEL=no-such-model` (real key)     | 503      |
+
+A rate limit (429) depends on your account's limits, so it is hard to trigger on purpose.
+
+You can also test from PowerShell:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/message -ContentType 'application/json' -Body '{"message":"Hello"}'
+```
+
+## Project structure
+
+```
+genai-phase4/
+├── src/
+│   ├── config/
+│   │   ├── groq.js
+│   │   ├── chat.js
+│   │   ├── qdrant.js
+│   │   └── llm.js
+│   ├── routes/
+│   │   ├── api.routes.js
+│   │   ├── ai.routes.js
+│   │   └── vector.routes.js
+│   ├── controllers/
+│   │   ├── api.controller.js
+│   │   ├── ai.controller.js
+│   │   ├── prompt.controller.js
+│   │   ├── content.controller.js
+│   │   ├── chat.controller.js
+│   │   └── vector.controller.js
+│   ├── services/
+│   │   ├── ai.service.js
+│   │   ├── chat.service.js
+│   │   ├── embedding.service.js
+│   │   ├── vector.service.js
+│   │   └── prompt-chain.service.js
+│   ├── store/
+│   │   └── conversation.store.js
+│   ├── prompts/
+│   │   ├── content.js
+│   │   └── templates.js
+│   ├── middleware/
+│   │   └── error.middleware.js
+│   ├── utils/
+│   │   ├── http.js
+│   │   ├── parameters.js
+│   │   └── sse.js
+│   └── app.js
+├── test/
+│   ├── chat.test.js
+│   ├── stream.test.js
+│   └── vector.test.js
+├── server.js
+├── docker-compose.yml
+├── .env
+├── .env.example
+├── .gitignore
+├── package.json
+├── LESSON2.md
+├── LESSON3.md
+├── LESSON4.md
+├── LESSON5.md
+├── LESSON6.md
+├── LESSON7.md
+└── README.md
+```
+
+## What each file does
+
+| File                                 | Responsibility                                              |
+| ------------------------------------ | ----------------------------------------------------------- |
+| `server.js`                          | Loads `.env` and starts the server                          |
+| `src/app.js`                         | Creates the Express app and registers middleware and routes |
+| `src/config/groq.js`                 | Reads Groq settings and creates the SDK client              |
+| `src/config/llm.js`                  | Parameter ranges and configurable defaults                  |
+| `src/routes/api.routes.js`           | Connects `/api/...` URLs to controller functions            |
+| `src/routes/ai.routes.js`            | Connects `/api/ai/...` URLs to controller functions         |
+| `src/controllers/api.controller.js`  | Lesson 1 endpoint logic                                     |
+| `src/controllers/ai.controller.js`   | Validates AI requests and sends responses                   |
+| `src/config/chat.js`                 | Chat history settings                                       |
+| `src/store/conversation.store.js`    | The in-memory `Map` of conversations                        |
+| `src/services/chat.service.js`       | Loads, sends, trims and saves history                       |
+| `src/controllers/chat.controller.js` | Validates conversation requests                             |
+| `src/utils/sse.js`                   | Writes Server-Sent Events                                   |
+| `test/stream.test.js`                | Automated streaming tests                                   |
+| `docker-compose.yml`                 | Runs Qdrant locally                                         |
+| `src/config/qdrant.js`               | Qdrant settings and client                                  |
+| `src/services/embedding.service.js`  | Turns text into a vector                                    |
+| `src/services/vector.service.js`     | Stores and searches vectors                                 |
+| `src/controllers/vector.controller.js` | Validates vector requests                                 |
+| `src/routes/vector.routes.js`        | `/api/vectors` routes                                       |
+| `test/vector.test.js`                | Automated vector tests                                      |
+| `test/chat.test.js`                  | Automated chat tests                                        |
+| `src/prompts/content.js`             | Content types, tones and their prompts                      |
+| `src/controllers/content.controller.js` | Validates content requests and sends responses           |
+| `src/prompts/templates.js`           | The reusable system prompts                                 |
+| `src/services/prompt-chain.service.js` | The two-step chain                                        |
+| `src/controllers/prompt.controller.js` | Validates prompt requests and sends responses             |
+| `src/services/ai.service.js`         | Talks to Groq and translates its errors                     |
+| `src/middleware/error.middleware.js` | `AppError`, the 404 handler and the central error handler   |
+| `src/utils/http.js`                  | Shared response and validation helpers                      |
+| `src/utils/parameters.js`            | Validates the generation parameters                         |
+| `.env`                               | Your local settings and secrets (not committed)             |
+| `.env.example`                       | Template showing which variables exist                      |
+| `.gitignore`                         | Keeps `node_modules`, `.env` and logs out of Git            |
+| `package.json`                       | Project details, scripts and dependencies                   |
+| `package-lock.json`                  | Created by npm; records exact installed versions            |

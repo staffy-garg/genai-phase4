@@ -1,0 +1,14 @@
+# Local Qdrant vector database for Lesson 7.
+# Start:  docker compose up -d
+# Stop:   docker compose down      (your data is kept in the volume)
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    ports:
+      # 127.0.0.1 only: this Qdrant has no password, so keep it off your network.
+      - '127.0.0.1:6333:6333'
+    volumes:
+      - qdrant_storage:/qdrant/storage
+
+volumes:
+  qdrant_storage:
