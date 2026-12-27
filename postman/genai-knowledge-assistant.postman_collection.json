@@ -1,0 +1,477 @@
+{
+  "info": {
+    "name": "GenAI Knowledge Assistant",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "documentId",
+      "value": "paste-an-id-from-List-documents"
+    }
+  ],
+  "item": [
+    {
+      "name": "Documents",
+      "item": [
+        {
+          "name": "Upload with category",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/documents/upload",
+            "description": "Choose a PDF, DOCX or TXT file in the \"file\" row.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": []
+                },
+                {
+                  "key": "category",
+                  "type": "text",
+                  "value": "HR"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "List documents",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/documents"
+          }
+        },
+        {
+          "name": "Document chunks",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/documents/{{documentId}}/chunks"
+          }
+        },
+        {
+          "name": "Delete document",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/documents/{{documentId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lesson 10 scenarios",
+      "item": [
+        {
+          "name": "A - Unfiltered semantic search",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/vectors/search",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"How many annual leave days are provided?\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "B - HR category",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many annual leave days are provided?\",\n  \"filters\": {\n    \"category\": \"HR\"\n  },\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "C - IT category",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is the minimum password length?\",\n  \"filters\": {\n    \"category\": \"IT\"\n  },\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "D - One document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many sick leave days are provided?\",\n  \"filters\": {\n    \"documentId\": \"{{documentId}}\"\n  },\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "E - Category and document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many sick leave days are provided?\",\n  \"filters\": {\n    \"category\": \"HR\",\n    \"documentId\": \"{{documentId}}\"\n  },\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "F - No match",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many annual leave days are provided?\",\n  \"filters\": {\n    \"category\": \"Finance\"\n  },\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "G - Invalid category",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many annual leave days are provided?\",\n  \"filters\": {\n    \"category\": \"UNKNOWN\"\n  },\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Filtered RAG answer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many annual leave days are provided?\",\n  \"filters\": {\n    \"category\": \"HR\"\n  },\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Existing RAG answer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many annual leave days are provided?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Automatic category detection",
+      "item": [
+        {
+          "name": "1 - Maternity leave (HR)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many maternity leave weeks are provided?\",\n  \"mode\": \"automatic\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "2 - Password length (IT)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is the minimum password length?\",\n  \"mode\": \"automatic\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "3 - Onboarding (HR)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is the employee onboarding process?\",\n  \"mode\": \"automatic\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "4 - Unclear (all documents)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is our company policy?\",\n  \"mode\": \"automatic\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "5 - Security training (HR and IT)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"Explain security training for new employees.\",\n  \"mode\": \"automatic\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "6 - Manual IT filter wins",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many maternity leave weeks are provided?\",\n  \"mode\": \"automatic\",\n  \"filters\": {\n    \"category\": \"IT\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Manual multiple categories",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"training for new employees\",\n  \"mode\": \"manual\",\n  \"filters\": {\n    \"categories\": [\n      \"HR\",\n      \"IT\"\n    ]\n  },\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "All documents",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"training for new employees\",\n  \"mode\": \"all\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "7 - Fallback",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-advanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is the minimum password length?\",\n  \"mode\": \"automatic\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "To simulate a Groq failure, restart the backend with GROQ_BASE_URL=http://127.0.0.1:9, send this, then restart normally. Expect classification.status \"unavailable\"."
+          }
+        }
+      ]
+    }
+  ]
+}

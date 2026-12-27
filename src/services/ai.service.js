@@ -122,6 +122,33 @@ export async function generateReply(message, parameters, systemPrompt = SYSTEM_P
   }
 }
 
+// A short request whose reply must be JSON. Returns the raw text for the caller
+// to validate. It does not retry: the caller has a safe fallback.
+export async function generateJson(message, systemPrompt, schema, { timeout }) {
+  try {
+    const model = getGroqModel();
+    const parameters = { temperature: 0, maxCompletionTokens: 1024, topP: 1 };
+    const request = (response_format) =>
+      getGroqClient().chat.completions.create(
+        { ...buildRequest(model, message, parameters, systemPrompt, []), response_format },
+        { timeout, maxRetries: 0 }
+      );
+
+    let completion;
+    try {
+      completion = await request({ type: 'json_schema', json_schema: { name: 'result', strict: true, schema } });
+    } catch (error) {
+      // Not every model supports a schema; plain JSON mode is the next best.
+      if (!(error instanceof Groq.BadRequestError)) throw error;
+      completion = await request({ type: 'json_object' });
+    }
+
+    return completion.choices?.[0]?.message?.content ?? '';
+  } catch (error) {
+    throw toAppError(error);
+  }
+}
+
 // Starts a streaming reply. Errors such as a bad key or a rate limit are thrown
 // here, before any text arrives. Returns null if `signal` was aborted.
 export async function openReplyStream(message, parameters, systemPrompt, history, signal) {

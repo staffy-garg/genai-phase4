@@ -85,12 +85,38 @@ const matching = (fields) => ({
   must: Object.entries(fields).map(([key, value]) => ({ key, match: { value } })),
 });
 
+// Search filters: every condition must match; a list of categories means "any of
+// these". If user permissions are added later, add them HERE as an extra "must",
+// so that neither a client nor the classifier can remove them.
+const searchConditions = ({ category, categories, documentId }) => [
+  ...(category ? [{ key: 'category', match: { value: category } }] : []),
+  ...(categories ? [{ key: 'category', match: { any: categories } }] : []),
+  ...(documentId ? [{ key: 'documentId', match: { value: documentId } }] : []),
+];
+
 // Runs a Qdrant call and turns its errors into safe ones.
 async function safely(action) {
   try {
     return await action(getQdrantClient(), getCollectionName());
   } catch (error) {
     throw toVectorError(error);
+  }
+}
+
+// The payload fields we filter on. A payload index lets Qdrant find matching
+// points without reading every payload.
+const INDEXED_FIELDS = ['category', 'documentId'];
+
+// Creates only the missing indexes, so it is safe to call again and again.
+// Qdrant builds each index over the points already stored: nothing is
+// re-embedded, changed or deleted.
+async function ensurePayloadIndexes() {
+  const client = getQdrantClient();
+  const name = getCollectionName();
+  const { payload_schema: existing = {} } = await client.getCollection(name);
+
+  for (const field of INDEXED_FIELDS.filter((key) => !existing[key])) {
+    await client.createPayloadIndex(name, { field_name: field, field_schema: 'keyword', wait: true });
   }
 }
 
@@ -104,6 +130,7 @@ export async function prepareCollection() {
       console.error(`Collection "${name}" does not hold ${VECTOR_SIZE}-number vectors`);
       throw new AppError(503, 'The document collection is not compatible', { expose: true });
     }
+    await ensurePayloadIndexes();
   });
 }
 
@@ -153,20 +180,55 @@ export function listPayloads(fields, { includeText = false } = {}) {
   });
 }
 
+// filters: { category?, categories?, documentId? }. Every filter given must match (AND).
+// Qdrant applies them DURING the search, so we still get up to "limit" results.
+async function queryPoints(query, limit, filters = {}) {
+  const vector = await embedText(query);
+  const hasFilters = Object.keys(filters).length > 0;
+
+  // Qdrant returns the points whose vectors are most similar, best first.
+  const { points } = await getQdrantClient().query(getCollectionName(), {
+    query: vector,
+    limit,
+    with_payload: true,
+    filter: {
+      ...(hasFilters && { must: searchConditions(filters) }),
+      // Hide documents that are only partly indexed.
+      must_not: [{ key: 'status', match: { value: 'indexing' } }],
+    },
+  });
+
+  return points;
+}
+
+// Search with metadata filters, returning all the metadata of each chunk.
+// Values a chunk does not have are null: nothing is made up.
+export async function searchChunks(query, limit, filters) {
+  try {
+    if (Object.keys(filters).length > 0 && (await getQdrantClient().collectionExists(getCollectionName())).exists) {
+      await ensurePayloadIndexes();
+    }
+
+    return (await queryPoints(query, limit, filters)).map(({ payload, score }) => ({
+      id: payload.documentId,
+      documentId: payload.documentId,
+      documentName: payload.documentName ?? null,
+      category: payload.category ?? null,
+      fileType: payload.fileType ?? null,
+      chunkIndex: payload.chunkIndex ?? null,
+      pageNumber: payload.pageNumber ?? null,
+      uploadedAt: payload.uploadedAt ?? payload.indexedAt ?? null,
+      text: payload.text,
+      score,
+    }));
+  } catch (error) {
+    throw toVectorError(error);
+  }
+}
+
 export async function searchDocuments(query, limit) {
   try {
-    const vector = await embedText(query);
-
-    // Qdrant returns the points whose vectors are most similar, best first.
-    const { points } = await getQdrantClient().query(getCollectionName(), {
-      query: vector,
-      limit,
-      with_payload: true,
-      // Hide documents that are only partly indexed.
-      filter: { must_not: [{ key: 'status', match: { value: 'indexing' } }] },
-    });
-
-    return points.map((point) => ({
+    return (await queryPoints(query, limit)).map((point) => ({
       id: point.payload.documentId,
       text: point.payload.text,
       category: point.payload.category,

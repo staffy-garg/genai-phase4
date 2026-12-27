@@ -12,8 +12,10 @@ import {
   readCitations,
 } from '../prompts/rag.js';
 import { generateReply } from './ai.service.js';
+import { understandQuestion } from './query-understanding.service.js';
 import { getEmbeddingStatus } from './embedding.service.js';
-import { checkHealth, searchDocuments } from './vector.service.js';
+import { checkHealth, countPoints, searchChunks, searchDocuments } from './vector.service.js';
+import { AppError } from '../middleware/error.middleware.js';
 
 // Matches scoring below this are treated as not relevant. It suits short test
 // documents with this embedding model; tune it for your own data.
@@ -30,24 +32,62 @@ export async function retrieve(question, limit) {
   return results.map((result) => ({ ...result, usedInAsk: result.score >= minScore }));
 }
 
+// Retrieval with optional metadata filters (already validated).
+export async function retrieveFiltered(question, limit, filters) {
+  // Say so when the chosen document does not exist, instead of finding nothing.
+  if (filters.documentId && (await countPoints({ documentId: filters.documentId })) === 0) {
+    throw new AppError(404, 'Document not found');
+  }
+
+  const minScore = getMinScore();
+  const results = await searchChunks(question, limit, filters);
+
+  return results.map((result) => ({ ...result, usedInAsk: result.score >= minScore }));
+}
+
+// Decides which filters to use, then retrieves.
+// mode "all": no filters. "manual": the caller's filters. "automatic": Groq picks
+// categories, unless the caller chose filters, which always win.
+export async function retrieveByMode(question, limit, mode, chosen) {
+  const manual = mode !== 'all' && Object.keys(chosen).length > 0;
+
+  if (mode !== 'automatic' || manual) {
+    const filters = mode === 'all' ? {} : chosen;
+    const results = await retrieveFiltered(question, limit, filters);
+    return { retrievalMode: mode === 'automatic' ? 'manual' : mode, filters, classification: null, results };
+  }
+
+  const { classification, filters } = await understandQuestion(question);
+  let results = await retrieveFiltered(question, limit, filters);
+  let used = filters;
+
+  // A wrong guess must not hide the answer: if nothing relevant matched, search everything.
+  const widened = classification.applied && !results.some((result) => result.usedInAsk);
+  if (widened) {
+    used = {};
+    results = await retrieveFiltered(question, limit, used);
+  }
+
+  return { retrievalMode: 'automatic', filters: used, classification: { ...classification, widened }, results };
+}
+
 // GENERATION. documents must not be empty.
-export async function generateAnswer(question, documents) {
+export async function generateAnswer(question, documents, contextOptions) {
   // Temperature 0: we want the documents repeated faithfully, not creativity.
   const parameters = { ...getDefaultParameters(), temperature: 0 };
 
   return generateReply(
-    buildUserMessage(question, buildContext(documents)),
+    buildUserMessage(question, buildContext(documents, contextOptions)),
     parameters,
     RAG_SYSTEM_PROMPT
   );
 }
 
-// The whole workflow.
-export async function answerQuestion(question, limit) {
-  const documents = (await retrieve(question, limit))
-    .filter((result) => result.usedInAsk)
-    .map(({ usedInAsk, ...document }) => document);
+const relevant = (results) =>
+  results.filter((result) => result.usedInAsk).map(({ usedInAsk, ...document }) => document);
 
+// Answers from the given chunks. Shared by the normal and the filtered workflow.
+async function answerFrom(question, documents, contextOptions) {
   // Nothing relevant: answer without calling Groq, so it cannot make something up.
   if (documents.length === 0) {
     return {
@@ -63,7 +103,7 @@ export async function answerQuestion(question, limit) {
     };
   }
 
-  const { reply, model, usage, finishReason } = await generateAnswer(question, documents);
+  const { reply, model, usage, finishReason } = await generateAnswer(question, documents, contextOptions);
   const { answer, cited } = readCitations(reply, documents);
   const answerFound = answer !== NOT_FOUND_ANSWER;
   const sourcesCited = answerFound && cited.length > 0;
@@ -84,6 +124,29 @@ export async function answerQuestion(question, limit) {
       model,
       usage,
       finishReason,
+    },
+  };
+}
+
+export async function answerQuestion(question, limit) {
+  return answerFrom(question, relevant(await retrieve(question, limit)));
+}
+
+// The same workflow with metadata filters, plus details about what was retrieved.
+export async function answerFiltered(question, limit, mode, chosen) {
+  const { results: chunks, ...plan } = await retrieveByMode(question, limit, mode, chosen);
+  const documents = relevant(chunks);
+  const result = await answerFrom(question, documents, { withSource: true });
+
+  return {
+    ...result,
+    ...plan,
+    retrieval: {
+      limit,
+      minScore: getMinScore(),
+      retrievedCount: chunks.length,
+      usedCount: documents.length,
+      chunks,
     },
   };
 }

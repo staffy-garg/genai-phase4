@@ -1,5 +1,6 @@
 // HTTP handling for document upload and management.
 
+import { CATEGORIES, toCategory } from '../config/categories.js';
 import { AppError } from '../middleware/error.middleware.js';
 import {
   deleteDocument,
@@ -33,7 +34,11 @@ export async function postUpload(req, res) {
   const body = req.body ?? {};
   rejectUnknownFields(body, ['category']);
   // An empty category field in a form means "no category".
-  const category = body.category?.trim() ? getLimitedString(body, 'category', 100) : null;
+  let category = null;
+  if (body.category?.trim()) {
+    category = toCategory(getLimitedString(body, 'category', 100));
+    if (!category) throw new AppError(400, `Field "category" must be one of: ${CATEGORIES.join(', ')}`);
+  }
 
   const record = await ingestDocument({
     buffer: req.file.buffer,

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
-import { Braces, FileText, LayoutDashboard, Menu, MessageSquare, Search, Settings, Sparkles, X } from 'lucide-react';
+import { Braces, FileText, LayoutDashboard, Menu, MessageSquare, ScanSearch, Search, Settings, Sparkles, X } from 'lucide-react';
 
 const NAV = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/chat', label: 'AI Chat', icon: MessageSquare },
   { to: '/documents', label: 'Documents', icon: FileText },
   { to: '/search', label: 'Semantic Search', icon: Search },
+  { to: '/inspector', label: 'Retrieval Inspector', icon: ScanSearch },
   { to: '/playground', label: 'API Playground', icon: Braces },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];

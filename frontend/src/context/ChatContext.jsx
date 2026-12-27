@@ -24,6 +24,9 @@ export function ChatProvider({ children }) {
   const [activeId, setActiveId] = useState(null);
   const [mode, setMode] = useState('general');
   const [pending, setPending] = useState([]);
+  // Retrieval filters for "Ask documents".
+  const [filters, setFilters] = useState({ categories: [], documentId: '' });
+  const [retrievalMode, setRetrievalMode] = useState('automatic');
   const controllers = useRef(new Map());
 
   // Saved on every change: a delayed save would be lost if the page were reloaded.
@@ -44,7 +47,7 @@ export function ChatProvider({ children }) {
         .map((key) => [key, Number(settings[key])])
     );
 
-  async function run(session, text, replyId) {
+  async function run(session, text, replyId, retrieval) {
     const controller = new AbortController();
     controllers.current.set(session.id, controller);
     setPending((list) => [...list, session.id]);
@@ -52,8 +55,19 @@ export function ChatProvider({ children }) {
 
     try {
       if (session.mode === 'documents') {
-        const result = await chatService.askDocuments(text, settings.resultLimit, controller.signal);
-        reply(() => ({ status: 'done', content: result.answer, sources: result.sources, metadata: result.metadata }));
+        const result = await chatService.askDocuments(
+          { question: text, ...retrieval, limit: settings.resultLimit },
+          controller.signal
+        );
+        reply(() => ({
+          status: 'done',
+          content: result.answer,
+          sources: result.sources,
+          metadata: result.metadata,
+          chunks: result.retrieval?.chunks,
+          appliedFilters: result.appliedFilters,
+          classification: result.classification,
+        }));
       } else {
         const body = { conversationId: session.conversationId, message: text, ...parameters() };
         const result = settings.streaming
@@ -88,7 +102,7 @@ export function ChatProvider({ children }) {
   }
 
   // Adds the question and an empty reply, then fetches the reply.
-  function send(text, baseMessages) {
+  function send(text, baseMessages, retrieval = { mode: retrievalMode, filters }) {
     const current = sessions.find((s) => s.id === activeId);
     const session = current ?? {
       id: newId(), mode, title: text.slice(0, 60), conversationId: null, messages: [],
@@ -99,19 +113,23 @@ export function ChatProvider({ children }) {
     const messages = [
       ...(baseMessages ?? session.messages),
       { id: newId(), role: 'user', content: text },
-      { id: replyId, role: 'assistant', content: '', status: 'streaming' },
+      {
+        id: replyId, role: 'assistant', content: '', status: 'streaming',
+        // Remembered so the reply shows what it was limited to, and Retry repeats it.
+        ...(session.mode === 'documents' && { retrieval }),
+      },
     ];
     const next = { ...session, messages, updatedAt: new Date().toISOString() };
     setSessions((list) => [next, ...list.filter((s) => s.id !== next.id)]);
     setActiveId(next.id);
-    run(next, text, replyId);
+    run(next, text, replyId, retrieval);
   }
 
   // Replaces the last question and its failed reply with a new attempt.
   function retry() {
     const session = sessions.find((s) => s.id === activeId);
     const question = session?.messages.at(-2);
-    if (question?.role === 'user') send(question.content, session.messages.slice(0, -2));
+    if (question?.role === 'user') send(question.content, session.messages.slice(0, -2), session.messages.at(-1).retrieval);
   }
 
   async function clear(id) {
@@ -151,6 +169,10 @@ export function ChatProvider({ children }) {
         active,
         mode: active?.mode ?? mode,
         isPending: active ? pending.includes(active.id) : false,
+        filters,
+        setFilters,
+        retrievalMode,
+        setRetrievalMode,
         send,
         retry,
         stop: () => controllers.current.get(activeId)?.abort(),

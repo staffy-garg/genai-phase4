@@ -26,6 +26,9 @@ const ENDPOINTS = [
   },
   { name: 'RAG question', method: 'POST', path: '/api/rag/ask', body: { question: 'How many annual leaves do employees receive?', limit: 3 } },
   { name: 'RAG retrieval only', method: 'POST', path: '/api/rag/search', body: { question: 'annual leave', limit: 3 } },
+  { name: 'Filtered retrieval', method: 'POST', path: '/api/rag/search-advanced', body: { question: 'annual leave', filters: { category: 'HR' }, limit: 5 } },
+  { name: 'Filtered RAG question', method: 'POST', path: '/api/rag/ask-advanced', body: { question: 'How many annual leave days are provided?', filters: { category: 'HR' }, limit: 5 } },
+  { name: 'Automatic retrieval', method: 'POST', path: '/api/rag/search-advanced', body: { question: 'What is our maternity leave policy?', mode: 'automatic', limit: 5 } },
   { name: 'Semantic search', method: 'POST', path: '/api/vectors/search', body: { query: 'annual leave', limit: 3 } },
 ];
 

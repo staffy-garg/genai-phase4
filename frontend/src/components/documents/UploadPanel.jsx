@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Check, Loader2, UploadCloud, X } from 'lucide-react';
 import { useDocuments } from '../../context/DocumentsContext.jsx';
 import { SUPPORTED_EXTENSIONS } from '../../services/documentService.js';
+import { CATEGORIES } from '../../utils/categories.js';
 import { formatSize } from '../../utils/format.js';
 import { Button } from '../common/ui.jsx';
 
@@ -47,11 +48,11 @@ function UploadItem({ upload }) {
 
 export default function UploadPanel() {
   const { uploads, addFiles, clearFinished } = useDocuments();
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState('General');
   const [dragging, setDragging] = useState(false);
   const input = useRef(null);
 
-  const add = (files) => addFiles([...files], category.trim());
+  const add = (files) => addFiles([...files], category);
 
   return (
     <section className="card mb-6 p-5">
@@ -78,8 +79,10 @@ export default function UploadPanel() {
       </div>
 
       <label className="mt-4 block max-w-xs">
-        <span className="label">Category (optional)</span>
-        <input className="input" value={category} maxLength={100} onChange={(e) => setCategory(e.target.value)} placeholder="e.g. HR policy" />
+        <span className="label">Category for the next upload</span>
+        <select className="input" value={category} onChange={(e) => setCategory(e.target.value)}>
+          {CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+        </select>
       </label>
 
       {uploads.length > 0 && (

@@ -1098,6 +1098,128 @@ The preview server uses port 4173, so add `http://localhost:4173` to `CORS_ORIGI
 - Replies support only simple formatting (code blocks, headings, lists, bold). Tables appear as plain text.
 - There is no authentication. Do not expose either application to the internet.
 
+## Metadata filtering (Lesson 10)
+
+Semantic search finds chunks with a similar **meaning**. Metadata filtering first narrows **which chunks may be considered**, using facts stored next to each vector: "only HR documents", or "only this file".
+
+### How Qdrant payload filters work
+
+Each point in Qdrant has a vector and a **payload** (ordinary JSON). A filter is sent with the search query:
+
+```json
+{ "must": [ { "key": "category", "match": { "value": "HR" } } ],
+  "must_not": [ { "key": "status", "match": { "value": "indexing" } } ] }
+```
+
+Qdrant applies it **during** the search, so you still get up to `limit` matching chunks. Filtering the results afterwards in JavaScript could leave you with none. Every condition in `must` has to match (AND).
+
+### Metadata fields
+
+| Field | Notes |
+|---|---|
+| `documentId`, `documentName` | On every uploaded chunk. Entries from `/api/vectors/index` have no name |
+| `category` | `HR`, `IT`, `Finance`, `Operations`, `General`, or `null` |
+| `chunkIndex`, `text` | Position and content of the chunk |
+| `pageNumber` | PDF only |
+| `fileType`, `uploadedAt` | From the upload |
+
+Upload accepts those five categories in any letter case and rejects others. A document without a category is still found by unfiltered searches, but never matches a category filter. To give an old document a category, delete it and upload it again.
+
+The list lives in `src/config/categories.js` and `frontend/src/utils/categories.js`; change both together.
+
+### Payload indexes
+
+A payload index lets Qdrant find matching points without reading every payload, like the index of a book. Two `keyword` (exact match) indexes are used: `category` and `documentId`. They are created, only if missing, by the next upload or filtered search. Qdrant indexes the points already stored: nothing is re-embedded or deleted. There is no date index because nothing filters by date.
+
+### POST /api/rag/search-advanced (retrieval only)
+
+```json
+{ "question": "How many annual leave days are provided?",
+  "filters": { "category": "HR", "documentId": null },
+  "limit": 5 }
+```
+
+`filters` is optional; only `category` and `documentId` are accepted. `limit` is 1–20 (default 3).
+
+```json
+{ "success": true, "data": {
+  "question": "...", "appliedFilters": { "category": "HR" }, "limit": 5, "minScore": 0.15, "count": 1,
+  "results": [ { "id": "...", "documentId": "...", "documentName": "Leave_Policy.pdf", "category": "HR",
+    "fileType": "pdf", "chunkIndex": 1, "pageNumber": 1, "uploadedAt": "...", "text": "...",
+    "score": 0.67, "usedInAsk": true } ] } }
+```
+
+(The values above are illustrative.) Errors: 400 invalid input or category, 404 unknown `documentId`.
+
+### POST /api/rag/ask-advanced (retrieval and answer)
+
+Same request. The chunks scoring at least `RAG_MIN_SCORE` are sent to Groq with their document name and page, marked as untrusted data. If none qualify, the "could not find" answer is returned without calling Groq. The response has `answer`, `sources`, `appliedFilters`, `retrieval` (`limit`, `minScore`, `retrievedCount`, `usedCount`, `chunks`) and `metadata`.
+
+`/api/vectors/search`, `/api/rag/search` and `/api/rag/ask` work as before.
+
+### Test with Postman
+
+Import `postman/genai-knowledge-assistant.postman_collection.json`. Upload the leave policy as `HR` and the IT policy as `IT`, run **List documents**, set the `documentId` variable to the leave policy's ID, then run scenarios A–G. Expect 200 for A–F (F returns no sources) and 400 for G.
+
+### In the frontend
+
+- **Documents:** pick a category before uploading.
+- **Semantic Search:** choose a category or document and the number of results, then press Search.
+- **AI Chat → Ask documents:** open **Filters** above the message box. Each reply shows what was searched.
+- **Retrieval Inspector:** run retrieval without an answer and compare filtered with unfiltered chunks.
+
+## Automatic category detection
+
+With `"mode": "automatic"`, Groq first decides which categories a question is about, and retrieval is filtered to them. The classifier has its own prompt (`src/prompts/classifier.js`), and only our category names can ever reach Qdrant.
+
+### Modes
+
+Both `/api/rag/search-advanced` and `/api/rag/ask-advanced` accept `mode`:
+
+| Mode | Behaviour |
+|---|---|
+| `automatic` | Detect categories. If you send `filters`, they win and Groq is not asked |
+| `manual` | Use your `filters`. This is the default when `mode` is omitted, so older requests behave as before |
+| `all` | No filters |
+
+Several categories match any of them (OR); a `documentId` must also match (AND):
+
+```json
+{ "question": "training for new employees", "mode": "manual", "filters": { "categories": ["HR", "IT"] } }
+```
+
+The response adds `retrievalMode`, `appliedFilters` (what was really searched) and `classification`:
+
+```json
+{ "status": "ok", "categories": ["HR"], "confidence": 0.99, "reason": "...", "threshold": 0.7, "applied": true, "widened": false }
+```
+
+### Safety rules
+
+| Situation | Result |
+|---|---|
+| Confidence below the threshold, or a broad question | Search all documents |
+| Reply is not valid, or names an unknown category | `status: "invalid"`, search all |
+| Groq fails or times out | `status: "unavailable"`, search all. Generating an answer still needs Groq |
+| Nothing relevant in the filtered categories | Search all, `widened: true` |
+| Filter applied | `General` documents are included too |
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AUTO_FILTER_MIN_CONFIDENCE` | `0.7` | Lowest confidence at which a filter is applied |
+| `AUTO_FILTER_INCLUDE_GENERAL` | `true` | Keep General documents in automatic filtering |
+| `CLASSIFIER_TIMEOUT_MS` | `8000` | Give up on classification after this |
+
+### Limitations
+
+- **Confidence is not a probability.** It is the model's own estimate, often high even when wrong. Raising the threshold does not guarantee accuracy.
+- Each automatic question costs one extra Groq call, which adds time and counts toward rate limits.
+- A wrong category that still finds something relevant-looking is not widened. Use **Override filters**.
+- Documents without a category are left out whenever a filter is applied and finds something.
+- If user permissions are added, enforce them in `searchConditions` (`vector.service.js`), so no filter or classifier can remove them.
+
 ## Testing with Postman
 
 1. Start the server with `npm run dev`.

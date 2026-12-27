@@ -1,4 +1,5 @@
 import { ApiError, api, checkBody, request, toApiError } from './api.js';
+import { retrievalRequest } from './searchService.js';
 
 export const sendMessage = (body, signal) =>
   request({ url: '/api/ai/chat-with-history', method: 'post', data: body, signal });
@@ -7,9 +8,10 @@ export const getConversation = (id) => request({ url: `/api/ai/conversations/${i
 
 export const deleteConversation = (id) => request({ url: `/api/ai/conversations/${id}`, method: 'delete' });
 
-// /api/rag/ask puts its fields at the top level, not inside "data".
-export async function askDocuments(question, limit, signal) {
-  const body = checkBody(await api.post('/api/rag/ask', { question, limit }, { signal }));
+// /api/rag/ask-advanced puts its fields at the top level, not inside "data".
+export async function askDocuments(options, signal) {
+  const request = retrievalRequest(options);
+  const body = checkBody(await api.post('/api/rag/ask-advanced', request, { signal }));
   if (typeof body.answer !== 'string' || !Array.isArray(body.sources)) {
     throw new ApiError('The server sent an unexpected answer.');
   }

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Eye, FileText, RefreshCw, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import ConfirmDialog from '../components/common/ConfirmDialog.jsx';
-import { Button, EmptyState, ErrorState, PageHeader, SkeletonList, StatusBadge } from '../components/common/ui.jsx';
+import { Badge, Button, EmptyState, ErrorState, PageHeader, SkeletonList, StatusBadge } from '../components/common/ui.jsx';
 import UploadPanel from '../components/documents/UploadPanel.jsx';
 import { useDocuments } from '../context/DocumentsContext.jsx';
 import { documentLabel, formatDate } from '../utils/format.js';
@@ -40,17 +40,17 @@ export default function Documents() {
             </EmptyState>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[42rem] text-left text-sm">
+              <table className="w-full min-w-[48rem] text-left text-sm">
                 <thead className="text-xs tracking-wide text-slate-500 uppercase">
-                  <tr>{['Name', 'Type', 'Uploaded', 'Chunks', 'Status', 'Actions'].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
+                  <tr>{['Name', 'Category', 'Type', 'Uploaded', 'Chunks', 'Status', 'Actions'].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {shown.map((d) => (
                     <tr key={d.documentId} className="hover:bg-slate-50">
                       <td className="max-w-xs px-4 py-3">
                         <Link to={`/documents/${encodeURIComponent(d.documentId)}`} className="block truncate font-medium text-slate-800 hover:text-indigo-700">{documentLabel(d)}</Link>
-                        {d.category && <span className="text-xs text-slate-500">{d.category}</span>}
                       </td>
+                      <td className="px-4 py-3">{d.category ? <Badge tone="indigo">{d.category}</Badge> : <span className="text-slate-400">None</span>}</td>
                       <td className="px-4 py-3 uppercase">{d.fileType ?? '—'}</td>
                       <td className="px-4 py-3 whitespace-nowrap">{formatDate(d.uploadedAt)}</td>
                       <td className="px-4 py-3">{d.chunkCount}</td>

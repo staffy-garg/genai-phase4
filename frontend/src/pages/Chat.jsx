@@ -3,6 +3,9 @@ import { BookOpen, MessageSquare, Plus, Send, Square, Trash2 } from 'lucide-reac
 import Message from '../components/chat/Message.jsx';
 import ConfirmDialog from '../components/common/ConfirmDialog.jsx';
 import { Button, EmptyState, PageHeader } from '../components/common/ui.jsx';
+import ModeSelector from '../components/retrieval/ModeSelector.jsx';
+import RetrievalFilters, { describeFilters } from '../components/retrieval/RetrievalFilters.jsx';
+import { useDocuments } from '../context/DocumentsContext.jsx';
 import { useChat } from '../context/ChatContext.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
 
@@ -16,7 +19,8 @@ const EXAMPLES = [
 ];
 
 export default function Chat() {
-  const { sessions, active, mode, isPending, send, retry, stop, clear, open, newChat } = useChat();
+  const { sessions, active, mode, isPending, filters, setFilters, retrievalMode, setRetrievalMode, send, retry, stop, clear, open, newChat } = useChat();
+  const { documents } = useDocuments();
   const { settings } = useSettings();
   const [text, setText] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -29,6 +33,14 @@ export default function Chat() {
     const el = scroller.current;
     if (follow.current && el) el.scrollTop = el.scrollHeight;
   }, [messages]);
+
+  // Switches to manual filters, starting from what was detected, and puts the
+  // question back so it can be sent again.
+  function override(categories, question) {
+    setFilters({ categories, documentId: '' });
+    setRetrievalMode('manual');
+    if (question) setText(question);
+  }
 
   function submit(value = text) {
     const trimmed = value.trim();
@@ -113,9 +125,25 @@ export default function Chat() {
               </EmptyState>
             )}
             {messages.map((m, i) => (
-              <Message key={m.id} message={m} onRetry={i === messages.length - 1 && !isPending ? retry : undefined} />
+              <Message key={m.id} message={m} documents={documents} onOverride={(categories) => override(categories, messages[i - 1]?.content)} onRetry={i === messages.length - 1 && !isPending ? retry : undefined} />
             ))}
           </div>
+
+          {mode === 'documents' && (
+            <div className="max-h-56 overflow-y-auto border-t border-slate-200 px-3 py-2 text-sm">
+              <ModeSelector value={retrievalMode} onChange={setRetrievalMode} />
+              {retrievalMode === 'manual' && (
+                <details open className="mt-2">
+                  <summary className="text-xs font-medium break-words text-indigo-700">
+                    Filters: {describeFilters(filters, documents)}
+                  </summary>
+                  <div className="flex flex-wrap items-end gap-2 pt-2">
+                    <RetrievalFilters value={filters} onChange={setFilters} />
+                  </div>
+                </details>
+              )}
+            </div>
+          )}
 
           <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="border-t border-slate-200 p-3">
             <div className="flex items-end gap-2">

@@ -1,68 +1,98 @@
 import { useState } from 'react';
 import { Search } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { Badge, Button, EmptyState, ErrorState, PageHeader, SkeletonList } from '../components/common/ui.jsx';
+import { Button, EmptyState, ErrorState, PageHeader, SkeletonList } from '../components/common/ui.jsx';
+import ChunkCard from '../components/retrieval/ChunkCard.jsx';
+import ClassificationSummary from '../components/retrieval/ClassificationSummary.jsx';
+import ModeSelector from '../components/retrieval/ModeSelector.jsx';
+import RetrievalFilters, { NO_FILTERS, describeFilters } from '../components/retrieval/RetrievalFilters.jsx';
+import { useDocuments } from '../context/DocumentsContext.jsx';
 import { useSettings } from '../context/SettingsContext.jsx';
-import { searchDocuments } from '../services/searchService.js';
-import { documentLabel } from '../utils/format.js';
+import { searchChunks } from '../services/searchService.js';
+
+const LIMITS = [3, 5, 10];
 
 export default function SemanticSearch() {
   const { settings } = useSettings();
+  const { documents } = useDocuments();
   const [query, setQuery] = useState('');
-  const [limit, setLimit] = useState(settings.resultLimit);
-  const [search, setSearch] = useState({ query: null, results: null, error: null, loading: false });
+  const [filters, setFilters] = useState(NO_FILTERS);
+  const [mode, setMode] = useState('automatic');
+  const [limit, setLimit] = useState(LIMITS.includes(settings.resultLimit) ? settings.resultLimit : 3);
+  const [search, setSearch] = useState({ data: null, error: null, loading: false });
 
   async function submit(event) {
     event?.preventDefault();
-    const q = query.trim();
-    if (!q || search.loading) return;
-    setSearch({ query: q, results: null, error: null, loading: true });
+    const question = query.trim();
+    if (!question || search.loading) return;
+    setSearch({ data: null, error: null, loading: true });
     try {
-      setSearch({ query: q, results: await searchDocuments(q, limit), error: null, loading: false });
+      setSearch({ data: await searchChunks({ question, filters, limit, mode }), error: null, loading: false });
     } catch (error) {
-      setSearch({ query: q, results: null, error, loading: false });
+      setSearch({ data: null, error, loading: false });
     }
+  }
+
+  const { data, error, loading } = search;
+  const applied = data && describeFilters(data.appliedFilters, documents);
+
+  // Start manual mode from what was detected, for the user to adjust.
+  function override(categories) {
+    setFilters({ ...NO_FILTERS, categories });
+    setMode('manual');
   }
 
   return (
     <>
-      <PageHeader title="Semantic Search" description="Find passages by meaning, not just matching words. No language model is called." />
+      <PageHeader title="Semantic Search" description="Find passages by meaning, not just matching words. In Automatic mode, the language model only picks the categories to search." />
 
-      <form onSubmit={submit} className="card mb-6 flex flex-wrap items-end gap-3 p-4">
-        <label className="min-w-60 flex-1">
-          <span className="label">Query</span>
-          <input className="input" value={query} maxLength={1000} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. time off for new parents" />
-        </label>
-        <label>
-          <span className="label">Results</span>
-          <select className="input" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
-            {[...new Set([3, 5, 10, 20, settings.resultLimit])].sort((a, b) => a - b).map((n) => <option key={n}>{n}</option>)}
-          </select>
-        </label>
-        <Button type="submit" icon={Search} loading={search.loading} disabled={!query.trim()} className="py-2.5">Search</Button>
+      <form onSubmit={submit} className="card mb-6 space-y-3 p-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="min-w-60 flex-1">
+            <span className="label">Question or phrase</span>
+            <input className="input" value={query} maxLength={1000} onChange={(e) => setQuery(e.target.value)} placeholder="e.g. time off for new parents" />
+          </label>
+          <Button type="submit" icon={Search} loading={loading} disabled={!query.trim()} className="py-2.5">Search</Button>
+        </div>
+        <ModeSelector value={mode} onChange={setMode} />
+        <div className="flex flex-wrap items-end gap-3">
+          {mode === 'manual' && <RetrievalFilters value={filters} onChange={setFilters} />}
+          <label>
+            <span className="label">Results</span>
+            <select className="input" value={limit} onChange={(e) => setLimit(Number(e.target.value))}>
+              {LIMITS.map((n) => <option key={n}>{n}</option>)}
+            </select>
+          </label>
+        </div>
+        <p className="text-xs text-slate-500">
+          {mode === 'automatic' && 'Categories are detected from your question when you press Search.'}
+          {mode === 'manual' && 'Filters apply when you press Search.'}
+          {mode === 'all' && 'No filters: every indexed document is searched.'}
+        </p>
       </form>
 
-      {search.loading && <div className="card"><SkeletonList /></div>}
-      {search.error && <ErrorState error={search.error} onRetry={search.error.status === 404 ? undefined : submit} />}
-      {!search.query && <div className="card"><EmptyState icon={Search} title="Search your indexed documents" /></div>}
-      {search.results?.length === 0 && <div className="card"><EmptyState icon={Search} title="No results">Nothing is indexed yet.</EmptyState></div>}
+      {loading && <div className="card"><SkeletonList /></div>}
+      {error && <ErrorState error={error} onRetry={error.status === 404 ? undefined : submit} />}
+      {!loading && !error && !data && <div className="card"><EmptyState icon={Search} title="Search your indexed documents" /></div>}
+      {data?.classification && (
+        <div className="mb-4">
+          <ClassificationSummary classification={data.classification} onOverride={override} />
+        </div>
+      )}
+      {data?.count === 0 && (
+        <div className="card">
+          <EmptyState icon={Search} title="No results">
+            Nothing matches these filters ({applied}). Documents without a category never match a category filter.
+          </EmptyState>
+        </div>
+      )}
 
-      {search.results?.length > 0 && (
+      {data?.count > 0 && (
         <>
-          <p className="mb-3 text-sm text-slate-500">{search.results.length} closest passage(s) for “{search.query}”. A higher score means more similar; low scores may be unrelated.</p>
+          <p className="mb-3 text-sm text-slate-500">
+            {data.count} closest passage(s) for “{data.question}” · Filters used: <strong>{applied}</strong>. A higher score means more similar.
+          </p>
           <ol className="space-y-3">
-            {search.results.map((r, i) => (
-              <li key={`${r.id}-${r.chunkIndex ?? i}`} className="card fade-in p-4">
-                <div className="mb-2 flex flex-wrap items-center gap-2">
-                  <Link to={`/documents/${encodeURIComponent(r.id)}`} className="mr-auto font-medium break-all text-indigo-700 hover:underline">{documentLabel(r)}</Link>
-                  {r.pageNumber !== undefined && <Badge>Page {r.pageNumber}</Badge>}
-                  {r.chunkIndex !== undefined && <Badge>Chunk {r.chunkIndex + 1}</Badge>}
-                  {r.category && <Badge>{r.category}</Badge>}
-                  <Badge tone="indigo">Score {r.score.toFixed(3)}</Badge>
-                </div>
-                <p className="text-sm break-words whitespace-pre-wrap text-slate-700">{r.text}</p>
-              </li>
-            ))}
+            {data.results.map((chunk) => <ChunkCard key={`${chunk.documentId}-${chunk.chunkIndex}`} chunk={chunk} />)}
           </ol>
         </>
       )}
