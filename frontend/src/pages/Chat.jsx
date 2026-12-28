@@ -139,6 +139,10 @@ export default function Chat() {
                   <input type="checkbox" className="size-4 accent-indigo-600" checked={settings.multiQuery} onChange={(e) => setSettings((s) => ({ ...s, multiQuery: e.target.checked }))} />
                   Multi-query
                 </label>}
+                {settings.strategy === 'hybrid' && <label className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" className="size-4 accent-indigo-600" checked={settings.rerank} onChange={(e) => setSettings((s) => ({ ...s, rerank: e.target.checked }))} />
+                  Rerank
+                </label>}
               </div>
               {retrievalMode === 'manual' && (
                 <details open className="mt-2">

@@ -44,10 +44,13 @@ async function search(query, filters, settings) {
 }
 
 // options: { question, history, mode, filters, limit, fusion, rewrite }, validated.
-export async function retrieveHybrid({ question, history, mode, filters: chosen, limit, fusion, rewrite }) {
+export async function retrieveHybrid({ question, history, mode, filters: chosen, limit, fusion, rewrite, candidates = 0 }) {
   const configured = getHybridSettings();
   const settings = {
     ...configured,
+    // Reranking asks for more candidates than hybrid search returns by itself.
+    denseLimit: Math.max(configured.denseLimit, candidates),
+    sparseLimit: Math.max(configured.sparseLimit, candidates),
     finalLimit: limit ?? configured.finalLimit,
     fusion: fusion ?? configured.fusion,
   };

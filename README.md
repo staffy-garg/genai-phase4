@@ -1372,6 +1372,95 @@ npm test
 
 The tests use a fake Groq and a fake Qdrant, so they cost no requests.
 
+## Reranking (Lesson 13)
+
+Reranking is a second, more careful look at the chunks that retrieval found. Hybrid search collects about 20 candidates; a reranker reads the question together with each one and reorders them; only the best 5 go to Groq.
+
+```text
+question -> rewrite (only with history) -> hybrid search + metadata filters (20 candidates)
+         -> drop irrelevant and duplicate chunks -> cross-encoder scores each pair
+         -> best 5 -> Groq -> answer with sources
+```
+
+### Bi-encoder versus cross-encoder
+
+| | Bi-encoder (embeddings) | Cross-encoder (reranker) |
+| --- | --- | --- |
+| Input | Question and chunk separately | Question and chunk together |
+| Chunk work | Done once, at upload | Done again for every question |
+| Speed | Searches the whole collection | Only practical for a few candidates |
+| Output | A vector, compared by similarity | One relevance score per pair |
+
+### Model
+
+[cross-encoder/ms-marco-MiniLM-L6-v2](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L6-v2), licence **Apache-2.0** (keep the licence and attribution if you redistribute the model). It was trained on English MS MARCO web search passages.
+
+Checked with `@huggingface/transformers` 4.3.2: the repository has ONNX files, takes question-chunk pairs and returns one raw score (a logit). Higher is more relevant and it can be negative. It is not a similarity or a percentage. `Xenova/ms-marco-MiniLM-L-6-v2` gave identical scores but declares no licence of its own.
+
+Two things the code handles itself:
+
+- The `text-classification` pipeline reports 1 for every pair with this model, so the tokenizer and model are called directly.
+- Truncating a long pair drops the closing `[SEP]` token, so it is put back.
+
+### Install and initialise
+
+Nothing new to install. The model (about 91 MB) is downloaded on first use and cached under `node_modules`, then loaded once per server process. Download it in advance and check the ranking with:
+
+```bash
+npm run reranker:check
+```
+
+### Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RERANK_ENABLED` | `true` | `false` turns reranking off |
+| `RERANK_MODEL` | `cross-encoder/ms-marco-MiniLM-L6-v2` | Any one-score ONNX cross-encoder |
+| `RERANK_QUERY` | `original` | `rewritten` compares against the rewritten question |
+| `RERANK_CANDIDATES` | `20` | Chunks retrieved for reranking (max 50) |
+| `RERANK_FINAL_LIMIT` | `5` | Chunks kept (a request `limit` overrides it) |
+| `RERANK_BATCH_SIZE` | `8` | Pairs per model run |
+| `RERANK_MAX_TOKENS` | `512` | Question plus chunk; the rest is cut off |
+| `RERANK_TIMEOUT_MS` | `10000` | Includes loading the model |
+
+### API
+
+Both endpoints accept the `search-hybrid` fields plus `rerank` (`true`/`false`), `candidateLimit` (1 to 50) and `finalLimit` (1 to 20, the same as `limit`; send only one of them).
+
+```bash
+curl -X POST http://localhost:3000/api/rag/search-reranked -H "Content-Type: application/json" \
+  -d '{"question": "What must employees do with company laptops and passwords?", "mode": "all"}'
+
+curl -X POST http://localhost:3000/api/rag/ask-reranked -H "Content-Type: application/json" \
+  -d '{"question": "How many characters must a password contain?"}'
+```
+
+`search-reranked` returns, in `data`: `originalQuery`, `rewrittenQuery`, `appliedFilters`, `initialCandidates` (with `initialRank`), `rerankedCandidates` (with `rerankScore`, `rerankRank`), `finalChunks`, `reranking` (`status`, `reason`, `timeMs`) and `timings`. `ask-reranked` returns `answer`, `sources` and the same details in `retrieval`.
+
+### Fallback
+
+`reranking.status` is `applied`, `disabled`, `skipped` (nothing to score) or `failed`. If the model cannot load, errors or times out, the request still succeeds: the final chunks keep the hybrid order and `reason` says why. A failed load is tried again on the next request. A first-time download that exceeds the timeout continues in the background.
+
+### Performance
+
+On the development machine, scoring 20 chunks of about 460 characters took about 0.3 s. Cost grows with the number and length of candidates, and scoring runs on the server's CPU, so keep the candidate limit modest. The timeout stops waiting and starts no further batches; a batch already running finishes.
+
+### Limitations
+
+- A reranker can be wrong. "How long must a password be?" ranks a laptop screen-lock chunk ("no more than 5 minutes") above the password chunk; "How many characters must a password contain?" ranks them correctly. Compare before relying on a small final limit.
+- English only.
+- No score threshold: the same relevance gate as hybrid search decides what is a candidate, and the prompt makes Groq abstain.
+- Follow-ups such as "What about sick ones?" score weakly against the original wording; try `RERANK_QUERY=rewritten`.
+
+### Compare and test
+
+In the frontend open **Retrieval Inspector -> Reranking**. It shows the hybrid order, the reranked order and the final context. Turn reranking on in Chat (hybrid search) or in Settings.
+
+```bash
+npm test                 # fake model, Groq and Qdrant
+npm run reranker:check   # the real model
+```
+
 ## Testing with Postman
 
 1. Start the server with `npm run dev`.

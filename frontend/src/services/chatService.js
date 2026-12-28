@@ -10,11 +10,11 @@ export const deleteConversation = (id) => request({ url: `/api/ai/conversations/
 
 // /api/rag/ask-enhanced puts its fields at the top level, not inside "data".
 export async function askDocuments(options, signal) {
-  const { history, multiQuery, strategy } = options;
+  const { history, multiQuery, strategy, rerank } = options;
   const hybrid = strategy === 'hybrid';
   // Hybrid search rewrites follow-ups too, but searches a single query.
   const request = { ...retrievalRequest(options), history, ...(!hybrid && { multiQuery }) };
-  const body = checkBody(await api.post(hybrid ? '/api/rag/ask-hybrid' : '/api/rag/ask-enhanced', request, { signal }));
+  const body = checkBody(await api.post(!hybrid ? '/api/rag/ask-enhanced' : rerank ? '/api/rag/ask-reranked' : '/api/rag/ask-hybrid', request, { signal }));
   if (typeof body.answer !== 'string' || !Array.isArray(body.sources)) {
     throw new ApiError('The server sent an unexpected answer.');
   }

@@ -11,6 +11,7 @@ import {
 import { answerEnhanced, retrieveMultiQuery } from '../services/multi-query-retrieval.service.js';
 import { FUSIONS } from '../config/hybrid.js';
 import { answerHybrid, retrieveHybrid } from '../services/hybrid-retrieval.service.js';
+import { answerReranked, retrieveReranked } from '../services/reranked-retrieval.service.js';
 import { readHistory } from '../utils/history.js';
 import { AppError } from '../middleware/error.middleware.js';
 import { readFilters } from '../utils/filters.js';
@@ -67,9 +68,11 @@ function readEnhancedRequest(req) {
   };
 }
 
-function readHybridRequest(req) {
+const HYBRID_FIELDS = ['question', 'history', 'filters', 'limit', 'mode', 'fusion', 'rewrite'];
+
+function readHybridRequest(req, extraFields = []) {
   const question = getLimitedString(req.body, 'question', MAX_QUESTION_LENGTH);
-  rejectUnknownFields(req.body, ['question', 'history', 'filters', 'limit', 'mode', 'fusion', 'rewrite']);
+  rejectUnknownFields(req.body, [...HYBRID_FIELDS, ...extraFields]);
 
   const { history, filters, limit, mode, fusion, rewrite = true } = req.body;
   if (typeof rewrite !== 'boolean') throw new AppError(400, 'Field "rewrite" must be true or false');
@@ -95,6 +98,55 @@ export async function postSearchHybrid(req, res) {
 export async function postAskHybrid(req, res) {
   const options = readHybridRequest(req);
   const { answer, sources, metadata, retrieval } = await answerHybrid(options);
+
+  // Same top-level shape as /ask.
+  res.status(200).json({
+    success: true,
+    question: options.question,
+    rewrittenQuery: retrieval.rewrittenQuery,
+    answer,
+    sources,
+    retrievalMode: retrieval.retrievalMode,
+    classification: retrieval.classification,
+    appliedFilters: retrieval.appliedFilters,
+    retrieval,
+    metadata,
+  });
+}
+
+function readRerankedRequest(req) {
+  const options = readHybridRequest(req, ['rerank', 'candidateLimit', 'finalLimit']);
+  const { rerank = true, limit, candidateLimit, finalLimit } = req.body;
+  if (typeof rerank !== 'boolean') throw new AppError(400, 'Field "rerank" must be true or false');
+
+  // "finalLimit" is another name for "limit" on these endpoints.
+  if (limit !== undefined && finalLimit !== undefined) {
+    throw new AppError(400, 'Send "finalLimit" or "limit", not both');
+  }
+  const keep = readWhole('finalLimit', finalLimit, 20) ?? options.limit;
+  const candidates = readWhole('candidateLimit', candidateLimit, 50);
+  if (candidates !== undefined && keep !== undefined && candidates < keep) {
+    throw new AppError(400, 'Field "candidateLimit" must not be smaller than the final limit');
+  }
+
+  return { ...options, rerank, limit: keep, candidateLimit: candidates };
+}
+
+// An optional whole number from 1 to max.
+function readWhole(field, value, max) {
+  if (value !== undefined && (!Number.isInteger(value) || value < 1 || value > max)) {
+    throw new AppError(400, `Field "${field}" must be a whole number from 1 to ${max}`);
+  }
+  return value;
+}
+
+export async function postSearchReranked(req, res) {
+  sendSuccess(res, await retrieveReranked(readRerankedRequest(req)));
+}
+
+export async function postAskReranked(req, res) {
+  const options = readRerankedRequest(req);
+  const { answer, sources, metadata, retrieval } = await answerReranked(options);
 
   // Same top-level shape as /ask.
   res.status(200).json({

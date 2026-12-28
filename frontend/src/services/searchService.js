@@ -30,6 +30,13 @@ export async function searchHybrid({ question, mode, filters, limit }) {
   return data;
 }
 
+// Hybrid search, then a local cross-encoder reorders the candidates.
+export async function searchReranked({ question, mode, filters, rerank }) {
+  const data = await request({ url: '/api/rag/search-reranked', method: 'post', data: { ...retrievalRequest({ question, mode, filters }), rerank } });
+  if (!Array.isArray(data.finalChunks)) throw new ApiError('The server sent unexpected search results.');
+  return data;
+}
+
 // Retrieval only: no language model is called.
 export async function searchChunks({ question, filters, limit, mode = 'manual' }) {
   const data = await request({

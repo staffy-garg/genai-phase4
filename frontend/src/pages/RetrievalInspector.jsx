@@ -3,11 +3,13 @@ import { useState } from 'react';
 import { PageHeader } from '../components/common/ui.jsx';
 import FilterComparison from '../components/retrieval/FilterComparison.jsx';
 import HybridComparison from '../components/retrieval/HybridComparison.jsx';
+import RerankComparison from '../components/retrieval/RerankComparison.jsx';
 import MultiQueryInspector from '../components/retrieval/MultiQueryInspector.jsx';
 
 const TABS = [
   ['pipeline', 'Query pipeline', MultiQueryInspector],
   ['hybrid', 'Hybrid comparison', HybridComparison],
+  ['rerank', 'Reranking', RerankComparison],
   ['compare', 'Filter comparison', FilterComparison],
 ];
 

@@ -922,6 +922,231 @@
           }
         }
       ]
+    },
+    {
+      "name": "Lesson 13 - Reranking",
+      "item": [
+        {
+          "name": "1 - Exact keyword",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"multi-factor authentication\",\n  \"mode\": \"all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "2 - Semantic",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How much time off do new parents get?\",\n  \"mode\": \"all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "3 - Ambiguous",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What are the rules for leaving?\",\n  \"mode\": \"all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "4 - Several chunks",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What must employees do with company laptops and passwords?\",\n  \"mode\": \"all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "5 - No results",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"password\",\n  \"mode\": \"manual\",\n  \"filters\": {\n    \"categories\": [\n      \"Finance\"\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "6 - Reranking off",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"password length\",\n  \"mode\": \"all\",\n  \"rerank\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "7 - Manual filter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"days\",\n  \"mode\": \"manual\",\n  \"filters\": {\n    \"categories\": [\n      \"HR\"\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "8 - Automatic filter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How long must a password be?\",\n  \"mode\": \"automatic\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "9 - Ask",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many characters must a password contain?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "10 - Ask, not in the documents",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-reranked",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is the recipe for chocolate cake?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

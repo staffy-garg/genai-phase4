@@ -33,6 +33,8 @@ const ENDPOINTS = [
   { name: 'Enhanced RAG question', method: 'POST', path: '/api/rag/ask-enhanced', body: { question: 'How long must a password be?', mode: 'automatic', multiQuery: true } },
   { name: 'Hybrid search', method: 'POST', path: '/api/rag/search-hybrid', body: { question: 'password 14 characters', mode: 'all' } },
   { name: 'Hybrid RAG question', method: 'POST', path: '/api/rag/ask-hybrid', body: { question: 'How long must a password be?', mode: 'automatic' } },
+  { name: 'Reranked search', method: 'POST', path: '/api/rag/search-reranked', body: { question: 'How long must a password be?', mode: 'all' } },
+  { name: 'Reranked RAG question', method: 'POST', path: '/api/rag/ask-reranked', body: { question: 'How long must a password be?', mode: 'automatic' } },
   { name: 'Semantic search', method: 'POST', path: '/api/vectors/search', body: { query: 'annual leave', limit: 3 } },
 ];
 

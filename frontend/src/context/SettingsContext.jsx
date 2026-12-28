@@ -11,6 +11,7 @@ export const DEFAULT_SETTINGS = {
   resultLimit: 3,
   multiQuery: true,
   strategy: 'vector',
+  rerank: false, // hybrid search only
 };
 
 const SettingsContext = createContext(null);

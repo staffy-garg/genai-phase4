@@ -8,10 +8,11 @@ export function scoreList(chunk) {
     ['Dense', chunk.denseScore],
     ['Keyword', chunk.sparseScore],
     ['Fused', chunk.fusionScore],
+    ['Rerank', chunk.rerankScore],
   ].filter(([, value]) => value !== null && value !== undefined);
 }
 
-export const formatScore = (value) => value.toFixed(value < 0.1 ? 4 : 3);
+export const formatScore = (value) => value.toFixed(Math.abs(value) < 0.1 ? 4 : 3);
 
 export default function Scores({ chunk }) {
   return scoreList(chunk).map(([label, value]) => (

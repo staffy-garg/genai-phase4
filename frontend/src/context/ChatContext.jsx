@@ -64,7 +64,7 @@ export function ChatProvider({ children }) {
     try {
       if (session.mode === 'documents') {
         const result = await chatService.askDocuments(
-          { question: text, ...retrieval, history, multiQuery: settings.multiQuery, strategy: settings.strategy, limit: settings.resultLimit },
+          { question: text, ...retrieval, history, multiQuery: settings.multiQuery, strategy: settings.strategy, rerank: settings.rerank, limit: settings.resultLimit },
           controller.signal
         );
         reply(() => ({
@@ -72,8 +72,8 @@ export function ChatProvider({ children }) {
           content: result.answer,
           sources: result.sources,
           metadata: result.metadata,
-          chunks: result.retrieval?.fusedResults ?? result.retrieval?.rankedResults?.map(({ matchedQueries, ...chunk }) => chunk),
-          warning: result.retrieval?.warning,
+          chunks: result.retrieval?.finalChunks ?? result.retrieval?.fusedResults ?? result.retrieval?.rankedResults?.map(({ matchedQueries, ...chunk }) => chunk),
+          warning: result.retrieval?.warning ?? (result.retrieval?.reranking?.status === 'applied' ? undefined : result.retrieval?.reranking?.reason),
           queries: {
             original: result.question,
             rewritten: result.rewrittenQuery,

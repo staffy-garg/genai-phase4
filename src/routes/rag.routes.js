@@ -6,6 +6,8 @@ import {
   postAskAdvanced,
   postAskEnhanced,
   postAskHybrid,
+  postAskReranked,
+  postSearchReranked,
   postSearchHybrid,
   postSearchMultiQuery,
   postRagSearch,
@@ -23,6 +25,8 @@ router.post('/search-multi-query', postSearchMultiQuery);
 router.post('/ask-enhanced', postAskEnhanced);
 router.post('/search-hybrid', postSearchHybrid);
 router.post('/ask-hybrid', postAskHybrid);
+router.post('/search-reranked', postSearchReranked);
+router.post('/ask-reranked', postAskReranked);
 router.get('/health', getRagHealth);
 
 export default router;

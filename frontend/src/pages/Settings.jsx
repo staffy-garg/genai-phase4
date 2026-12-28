@@ -35,6 +35,10 @@ export default function Settings() {
             <input type="checkbox" className="size-4 accent-indigo-600" checked={settings.multiQuery} onChange={(e) => set('multiQuery', e.target.checked)} />
             Multi-query retrieval for document questions (extra Groq calls)
           </label>
+          <label className="flex items-center gap-3 text-sm">
+            <input type="checkbox" className="size-4 accent-indigo-600" checked={settings.rerank} onChange={(e) => set('rerank', e.target.checked)} />
+            Rerank results of hybrid search (runs on the server, no Groq calls)
+          </label>
           {PARAMETERS.map((p) => (
             <label key={p.key} className="block">
               <span className="label">{p.label}</span>
