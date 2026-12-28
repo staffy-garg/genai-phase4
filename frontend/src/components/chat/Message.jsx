@@ -2,6 +2,7 @@ import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { documentLabel } from '../../utils/format.js';
 import ClassificationSummary from '../retrieval/ClassificationSummary.jsx';
+import { formatScore, scoreList } from '../retrieval/Scores.jsx';
 import { describeFilters } from '../retrieval/RetrievalFilters.jsx';
 import CopyButton from '../common/CopyButton.jsx';
 import Markdown from '../common/Markdown.jsx';
@@ -23,7 +24,9 @@ function Chunks({ title, chunks }) {
               {s.category && <span>· {s.category}</span>}
               {s.pageNumber != null && <span>· Page {s.pageNumber}</span>}
               {s.chunkIndex != null && <span>· Chunk {s.chunkIndex + 1}</span>}
-              <span className="text-slate-400">· Score {s.score.toFixed(3)}</span>
+              {scoreList(s).map(([label, value]) => (
+                <span key={label} className="text-slate-400">· {label} {formatScore(value)}</span>
+              ))}
               {s.usedInAsk === false && <span className="text-amber-700">· Not sent to the model</span>}
             </div>
             <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap text-slate-600">{s.text}</p>
@@ -45,7 +48,7 @@ export default function Message({ message, onRetry, documents, onOverride }) {
     );
   }
 
-  const { content, status, error, note, sources, metadata, chunks, appliedFilters, classification } = message;
+  const { content, status, error, note, sources, metadata, chunks, appliedFilters, classification, queries, warning } = message;
   return (
     <div className="fade-in flex">
       <div className="max-w-[92%] min-w-0 rounded-2xl rounded-bl-md border border-slate-200 bg-white px-4 py-3 text-sm shadow-sm">
@@ -55,6 +58,16 @@ export default function Message({ message, onRetry, documents, onOverride }) {
           </div>
         )}
         {appliedFilters && <p className="mb-2 text-xs break-words text-slate-400">Searched: {describeFilters(appliedFilters, documents)}</p>}
+        {queries && (queries.rewritten !== queries.original || queries.generated.length > 0) && (
+          <details className="mb-2 text-xs text-slate-500">
+            <summary>Search queries ({1 + queries.generated.length})</summary>
+            <ul className="mt-1 list-disc pl-5 break-words">
+              <li>{queries.rewritten}{queries.rewritten !== queries.original && ' (rewritten)'}</li>
+              {queries.generated.map((q) => <li key={q}>{q}</li>)}
+            </ul>
+          </details>
+        )}
+        {warning && <p className="mb-2 text-xs text-amber-700">{warning}</p>}
         {content && <Markdown text={content} />}
         {status === 'streaming' && !content && (
           <span className="flex gap-1 py-1.5" aria-label="Waiting for the reply">

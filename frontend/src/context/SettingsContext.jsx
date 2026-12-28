@@ -9,6 +9,8 @@ export const DEFAULT_SETTINGS = {
   maxCompletionTokens: '',
   topP: '',
   resultLimit: 3,
+  multiQuery: true,
+  strategy: 'vector',
 };
 
 const SettingsContext = createContext(null);

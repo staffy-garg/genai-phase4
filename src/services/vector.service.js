@@ -4,6 +4,8 @@ import { createHash } from 'node:crypto';
 import { DISTANCE, VECTOR_SIZE, getCollectionName, getQdrantClient } from '../config/qdrant.js';
 import { AppError } from '../middleware/error.middleware.js';
 import { embedText } from './embedding.service.js';
+import { SPARSE_VECTOR_NAME } from '../config/hybrid.js';
+import { encodeDocument, encodeQuery, encoderVersion } from './sparse.service.js';
 
 // Qdrant point IDs must be whole numbers or UUIDs, so "doc-1" cannot be used
 // directly. Hashing gives the SAME UUID for the same ID every time, which is what
@@ -34,6 +36,22 @@ function toVectorError(error) {
   return fail(503, 'Could not connect to the vector database');
 }
 
+// Every chunk has a dense vector (unnamed, "") and a sparse keyword vector.
+const bothVectors = (dense, text) => ({ '': dense, [SPARSE_VECTOR_NAME]: encodeDocument(text) });
+
+const SPARSE_PARAMS = { modifier: 'idf' };
+
+async function hasSparseVector() {
+  const { config } = await getQdrantClient().getCollection(getCollectionName());
+  return Boolean(config.params.sparse_vectors?.[SPARSE_VECTOR_NAME]);
+}
+
+// Adds the sparse vector to an existing collection. Stored points are not changed.
+async function ensureSparseVector() {
+  if (await hasSparseVector()) return;
+  await getQdrantClient().createVectorName(getCollectionName(), SPARSE_VECTOR_NAME, { sparse: SPARSE_PARAMS });
+}
+
 // Creates the collection only if it does not exist. It never recreates one.
 async function ensureCollection() {
   const client = getQdrantClient();
@@ -42,7 +60,10 @@ async function ensureCollection() {
   if ((await client.collectionExists(name)).exists) return;
 
   try {
-    await client.createCollection(name, { vectors: { size: VECTOR_SIZE, distance: DISTANCE } });
+    await client.createCollection(name, {
+      vectors: { size: VECTOR_SIZE, distance: DISTANCE },
+      sparse_vectors: { [SPARSE_VECTOR_NAME]: SPARSE_PARAMS },
+    });
   } catch (error) {
     // 409: another request created it a moment ago, which is fine.
     if (error.status !== 409) throw error;
@@ -54,6 +75,7 @@ export async function indexDocuments(documents) {
   try {
     // Check Qdrant first: there is no point embedding if we cannot save.
     await ensureCollection();
+    await ensureSparseVector();
 
     const indexedAt = new Date().toISOString();
     const points = [];
@@ -62,9 +84,9 @@ export async function indexDocuments(documents) {
     for (const { id, text, category } of documents) {
       points.push({
         id: toPointId(id),
-        vector: await embedText(text),
+        vector: bothVectors(await embedText(text), text),
         // The payload is ordinary data stored next to the vector.
-        payload: { documentId: id, text, category, indexedAt },
+        payload: { documentId: id, text, category, indexedAt, sparseEncoder: encoderVersion() },
       });
     }
 
@@ -131,11 +153,23 @@ export async function prepareCollection() {
       throw new AppError(503, 'The document collection is not compatible', { expose: true });
     }
     await ensurePayloadIndexes();
+    await ensureSparseVector();
   });
 }
 
+// points: [{ id, vector (dense), payload (with text) }]. The sparse vector is added here.
 export function upsertPoints(points) {
-  return safely((client, name) => client.upsert(name, { wait: true, points }));
+  const encoder = encoderVersion();
+  return safely((client, name) =>
+    client.upsert(name, {
+      wait: true,
+      points: points.map(({ id, vector, payload }) => ({
+        id,
+        vector: bothVectors(vector, payload.text),
+        payload: { ...payload, sparseEncoder: encoder },
+      })),
+    })
+  );
 }
 
 export function markDocumentReady(documentId) {
@@ -180,26 +214,40 @@ export function listPayloads(fields, { includeText = false } = {}) {
   });
 }
 
+const searchFilter = (filters) => ({
+  ...(Object.keys(filters).length > 0 && { must: searchConditions(filters) }),
+  // Hide documents that are only partly indexed.
+  must_not: [{ key: 'status', match: { value: 'indexing' } }],
+});
+
 // filters: { category?, categories?, documentId? }. Every filter given must match (AND).
 // Qdrant applies them DURING the search, so we still get up to "limit" results.
 async function queryPoints(query, limit, filters = {}) {
   const vector = await embedText(query);
-  const hasFilters = Object.keys(filters).length > 0;
 
   // Qdrant returns the points whose vectors are most similar, best first.
   const { points } = await getQdrantClient().query(getCollectionName(), {
     query: vector,
     limit,
     with_payload: true,
-    filter: {
-      ...(hasFilters && { must: searchConditions(filters) }),
-      // Hide documents that are only partly indexed.
-      must_not: [{ key: 'status', match: { value: 'indexing' } }],
-    },
+    filter: searchFilter(filters),
   });
 
   return points;
 }
+
+const toChunk = ({ payload, score }) => ({
+  id: payload.documentId,
+  documentId: payload.documentId,
+  documentName: payload.documentName ?? null,
+  category: payload.category ?? null,
+  fileType: payload.fileType ?? null,
+  chunkIndex: payload.chunkIndex ?? null,
+  pageNumber: payload.pageNumber ?? null,
+  uploadedAt: payload.uploadedAt ?? payload.indexedAt ?? null,
+  text: payload.text,
+  score,
+});
 
 // Search with metadata filters, returning all the metadata of each chunk.
 // Values a chunk does not have are null: nothing is made up.
@@ -209,18 +257,7 @@ export async function searchChunks(query, limit, filters) {
       await ensurePayloadIndexes();
     }
 
-    return (await queryPoints(query, limit, filters)).map(({ payload, score }) => ({
-      id: payload.documentId,
-      documentId: payload.documentId,
-      documentName: payload.documentName ?? null,
-      category: payload.category ?? null,
-      fileType: payload.fileType ?? null,
-      chunkIndex: payload.chunkIndex ?? null,
-      pageNumber: payload.pageNumber ?? null,
-      uploadedAt: payload.uploadedAt ?? payload.indexedAt ?? null,
-      text: payload.text,
-      score,
-    }));
+    return (await queryPoints(query, limit, filters)).map(toChunk);
   } catch (error) {
     throw toVectorError(error);
   }
@@ -243,6 +280,115 @@ export async function searchDocuments(query, limit) {
   } catch (error) {
     throw toVectorError(error);
   }
+}
+
+// How many chunks can be found by keyword search.
+async function sparseCoverage() {
+  const client = getQdrantClient();
+  const name = getCollectionName();
+  const total = (await client.count(name, { exact: true })).count;
+  if (!(await hasSparseVector())) return { configured: false, total, withSparse: 0 };
+
+  const filter = { must: [{ has_vector: SPARSE_VECTOR_NAME }] };
+  return { configured: true, total, withSparse: (await client.count(name, { filter, exact: true })).count };
+}
+
+// Dense, sparse and fused results for one query. The two branches and Qdrant's
+// fusion all use the same metadata filter.
+// settings: { enabled, denseLimit, sparseLimit, finalLimit, fusion, rrfK }
+export async function searchHybrid(query, filters, settings) {
+  try {
+    const client = getQdrantClient();
+    const name = getCollectionName();
+    const coverage = await sparseCoverage();
+    if (Object.keys(filters).length > 0) await ensurePayloadIndexes();
+
+    const vector = await embedText(query);
+    const sparse = encodeQuery(query);
+    const hasTerms = sparse.indices.length > 0;
+    const hasSparse = settings.enabled && coverage.configured && hasTerms;
+
+    const filter = searchFilter(filters);
+    const dense = { query: vector, filter, limit: settings.denseLimit };
+    const keyword = { query: sparse, using: SPARSE_VECTOR_NAME, filter, limit: settings.sparseLimit };
+    const searches = [{ ...dense, with_payload: true }];
+    if (hasSparse) {
+      searches.push(
+        { ...keyword, with_payload: true },
+        {
+          prefetch: [dense, keyword],
+          query: settings.fusion === 'rrf' ? { rrf: { k: settings.rrfK } } : { fusion: settings.fusion },
+          limit: settings.finalLimit,
+          with_payload: true,
+        }
+      );
+    }
+
+    const results = await client.queryBatch(name, { searches });
+    const chunks = ({ points }) => points.map((point) => ({ pointId: point.id, ...toChunk(point) }));
+    const denseChunks = chunks(results[0]);
+
+    return {
+      coverage,
+      hasTerms,
+      hasSparse,
+      dense: denseChunks,
+      sparse: hasSparse ? chunks(results[1]) : [],
+      fused: hasSparse ? chunks(results[2]) : denseChunks.slice(0, settings.finalLimit),
+    };
+  } catch (error) {
+    throw toVectorError(error);
+  }
+}
+
+// Used by scripts/reindex-sparse.js. Only sparse vectors and the encoder version
+// are written; nothing is deleted.
+export async function reindexSparse({ dryRun = false, force = false, batchSize = 64 } = {}) {
+  return safely(async (client, name) => {
+    if (!(await client.collectionExists(name)).exists) {
+      throw new AppError(404, `Collection "${name}" does not exist. Nothing to reindex`);
+    }
+    const version = encoderVersion();
+    const configured = await hasSparseVector();
+    if (!dryRun && !configured) await ensureSparseVector();
+
+    let total = 0;
+    let pending = 0;
+    let updated = 0;
+    let offset;
+    do {
+      const page = await client.scroll(name, { limit: batchSize, offset, with_payload: true, with_vector: false });
+      total += page.points.length;
+
+      // Chunks still being uploaded get their sparse vector from the upload.
+      const stale = page.points.filter(
+        ({ payload }) =>
+          typeof payload.text === 'string' &&
+          payload.status !== 'indexing' &&
+          (force || !configured || payload.sparseEncoder !== version)
+      );
+      pending += stale.length;
+
+      if (!dryRun && stale.length > 0) {
+        await client.updateVectors(name, {
+          wait: true,
+          points: stale.map(({ id, payload }) => ({
+            id,
+            vector: { [SPARSE_VECTOR_NAME]: encodeDocument(payload.text) },
+          })),
+        });
+        await client.setPayload(name, {
+          wait: true,
+          payload: { sparseEncoder: version },
+          points: stale.map(({ id }) => id),
+        });
+        updated += stale.length;
+      }
+      offset = page.next_page_offset;
+    } while (offset !== null && offset !== undefined);
+
+    return { total, pending, updated };
+  });
 }
 
 export async function checkHealth() {

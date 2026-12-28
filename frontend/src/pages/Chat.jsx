@@ -3,6 +3,7 @@ import { BookOpen, MessageSquare, Plus, Send, Square, Trash2 } from 'lucide-reac
 import Message from '../components/chat/Message.jsx';
 import ConfirmDialog from '../components/common/ConfirmDialog.jsx';
 import { Button, EmptyState, PageHeader } from '../components/common/ui.jsx';
+import StrategySelector from '../components/retrieval/StrategySelector.jsx';
 import ModeSelector from '../components/retrieval/ModeSelector.jsx';
 import RetrievalFilters, { describeFilters } from '../components/retrieval/RetrievalFilters.jsx';
 import { useDocuments } from '../context/DocumentsContext.jsx';
@@ -21,7 +22,7 @@ const EXAMPLES = [
 export default function Chat() {
   const { sessions, active, mode, isPending, filters, setFilters, retrievalMode, setRetrievalMode, send, retry, stop, clear, open, newChat } = useChat();
   const { documents } = useDocuments();
-  const { settings } = useSettings();
+  const { settings, setSettings } = useSettings();
   const [text, setText] = useState('');
   const [confirming, setConfirming] = useState(false);
   const scroller = useRef(null);
@@ -67,7 +68,7 @@ export default function Chat() {
         title="AI Chat"
         description={
           mode === 'documents'
-            ? 'Answers come only from your indexed documents. Each question is answered on its own, without earlier messages.'
+            ? 'Answers come only from your indexed documents. Recent messages are used to understand follow-up questions.'
             : 'A general conversation with memory. It does not read your documents.'
         }
       >
@@ -131,7 +132,14 @@ export default function Chat() {
 
           {mode === 'documents' && (
             <div className="max-h-56 overflow-y-auto border-t border-slate-200 px-3 py-2 text-sm">
-              <ModeSelector value={retrievalMode} onChange={setRetrievalMode} />
+              <div className="flex flex-wrap items-center gap-3">
+                <StrategySelector />
+                <ModeSelector value={retrievalMode} onChange={setRetrievalMode} />
+                {settings.strategy === 'vector' && <label className="flex items-center gap-2 text-xs">
+                  <input type="checkbox" className="size-4 accent-indigo-600" checked={settings.multiQuery} onChange={(e) => setSettings((s) => ({ ...s, multiQuery: e.target.checked }))} />
+                  Multi-query
+                </label>}
+              </div>
               {retrievalMode === 'manual' && (
                 <details open className="mt-2">
                   <summary className="text-xs font-medium break-words text-indigo-700">

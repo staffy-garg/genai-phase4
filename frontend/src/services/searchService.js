@@ -12,6 +12,24 @@ export const retrievalRequest = ({ question, limit, mode, filters }) => ({
   filters: mode === 'manual' ? activeFilters(filters) : {},
 });
 
+// Query rewriting + multi-query retrieval. No answer is generated.
+export async function searchMultiQuery({ question, history, mode, filters, multiQuery }) {
+  const data = await request({
+    url: '/api/rag/search-multi-query',
+    method: 'post',
+    data: { ...retrievalRequest({ question, mode, filters }), history, multiQuery },
+  });
+  if (!Array.isArray(data.rankedResults)) throw new ApiError('The server sent unexpected search results.');
+  return data;
+}
+
+// Dense + keyword search. No answer is generated.
+export async function searchHybrid({ question, mode, filters, limit }) {
+  const data = await request({ url: '/api/rag/search-hybrid', method: 'post', data: retrievalRequest({ question, mode, filters, limit }) });
+  if (!Array.isArray(data.fusedResults)) throw new ApiError('The server sent unexpected search results.');
+  return data;
+}
+
 // Retrieval only: no language model is called.
 export async function searchChunks({ question, filters, limit, mode = 'manual' }) {
   const data = await request({

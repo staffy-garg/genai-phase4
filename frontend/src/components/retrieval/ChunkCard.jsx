@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { documentLabel } from '../../utils/format.js';
 import { Badge } from '../common/ui.jsx';
+import Scores from './Scores.jsx';
 
 // One retrieved chunk. Missing values are left out, never filled in.
 export default function ChunkCard({ chunk, children, inspect = false }) {
@@ -14,7 +15,7 @@ export default function ChunkCard({ chunk, children, inspect = false }) {
         <Badge>{chunk.category ?? 'No category'}</Badge>
         {chunk.pageNumber !== null && <Badge>Page {chunk.pageNumber}</Badge>}
         {chunk.chunkIndex !== null && <Badge>Chunk {chunk.chunkIndex + 1}</Badge>}
-        <Badge tone="indigo">Score {chunk.score.toFixed(3)}</Badge>
+        <Scores chunk={chunk} />
       </div>
       <p className="text-sm break-words whitespace-pre-wrap text-slate-700">{text}</p>
       {children && <div className="mt-2 flex flex-wrap gap-2">{children}</div>}

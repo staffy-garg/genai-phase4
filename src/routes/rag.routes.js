@@ -4,6 +4,10 @@ import { Router } from 'express';
 import {
   postAsk,
   postAskAdvanced,
+  postAskEnhanced,
+  postAskHybrid,
+  postSearchHybrid,
+  postSearchMultiQuery,
   postRagSearch,
   postSearchAdvanced,
   getRagHealth,
@@ -15,6 +19,10 @@ router.post('/ask', postAsk);
 router.post('/search', postRagSearch);
 router.post('/search-advanced', postSearchAdvanced);
 router.post('/ask-advanced', postAskAdvanced);
+router.post('/search-multi-query', postSearchMultiQuery);
+router.post('/ask-enhanced', postAskEnhanced);
+router.post('/search-hybrid', postSearchHybrid);
+router.post('/ask-hybrid', postAskHybrid);
 router.get('/health', getRagHealth);
 
 export default router;

@@ -1220,6 +1220,158 @@ The response adds `retrievalMode`, `appliedFilters` (what was really searched) a
 - Documents without a category are left out whenever a filter is applied and finds something.
 - If user permissions are added, enforce them in `searchConditions` (`vector.service.js`), so no filter or classifier can remove them.
 
+## Query rewriting and multi-query retrieval (Lesson 11)
+
+**Query rewriting** turns a follow-up such as "What about sick ones?" into a standalone search query, "How many sick leave days are provided?", using the recent messages. Search only understands the words it is given.
+
+**Multi-query retrieval** searches several phrasings of one question, so a passage worded differently from the question has more chances to be found.
+
+**Reciprocal Rank Fusion (RRF)** merges the result lists. A chunk earns `1 / (k + rank)` from each list it appears in, and the totals are sorted. A chunk ranked 2nd and 1st (`1/62 + 1/61 = 0.0325`) beats one ranked 1st only once (`1/61 = 0.0164`). Only ranks are used, so scores of different queries never need comparing.
+
+### Flow
+
+```
+question + history → rewrite → pick filters (manual / automatic / all)
+→ generate up to 3 alternatives → search each with the same filters
+→ remove duplicates → RRF → top chunks above RAG_MIN_SCORE → Groq answers
+```
+
+### Endpoints
+
+`POST /api/rag/search-multi-query` (retrieval only) and `POST /api/rag/ask-enhanced` (with an answer) take:
+
+| Field | Meaning |
+|---|---|
+| `question` | Required, up to 1000 characters |
+| `history` | Up to 6 `{ role, content }` messages (`user` or `assistant`), 2000 characters each |
+| `mode`, `filters` | As in the `-advanced` endpoints; default `manual` |
+| `multiQuery` | Default `true`. `false` searches only the rewritten query |
+| `limit` | Chunks for the model, 1–20 |
+
+```json
+{ "question": "What about sick ones?",
+  "history": [ { "role": "user", "content": "How many annual leave days are provided?" } ] }
+```
+
+Response of `ask-enhanced`, shortened:
+
+```json
+{ "success": true,
+  "question": "What about sick ones?",
+  "rewrittenQuery": "How many sick leave days are provided?",
+  "answer": "Employees receive 8 days of paid sick leave per calendar year.",
+  "sources": [ { "documentName": "Northstar_Leave_Policy.pdf", "chunkIndex": 1, "pageNumber": 1, "score": 0.7 } ],
+  "appliedFilters": {},
+  "retrieval": { "generatedQueries": ["What is the total number of sick leave days allocated?"],
+    "searchedQueries": [], "queryResults": [], "deduplicatedResults": [], "duplicatesRemoved": 15, "rankedResults": [] },
+  "metadata": { "answerFound": true } }
+```
+
+`search-multi-query` returns the `retrieval` object inside `data`. Each ranked chunk has `score` (best similarity of any query), `rrfScore`, `matchedQueries` and `usedInAsk`. Without an answer in the documents, `answer` says so and `metadata.answerFound` is `false`.
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MULTI_QUERY_MAX_QUERIES` | `3` | Alternative queries (0–3) |
+| `MULTI_QUERY_RESULTS_PER_QUERY` | `5` | Results from each search |
+| `RRF_K` | `60` | Larger values flatten the difference between ranks |
+| `MULTI_QUERY_FINAL_LIMIT` | `5` | Chunks for the model when `limit` is omitted. The chat sends its "passages to retrieve" setting |
+| `QUERY_GENERATION_TIMEOUT_MS` | `8000` | Timeout for rewriting and generation |
+
+### Cost and rate limits
+
+Each step that uses Groq is one request:
+
+| Step | When |
+|---|---|
+| Rewrite | Only when there is history |
+| Category detection | Automatic mode without chosen filters |
+| Alternative queries | Multi-query on |
+| Answer | `ask-enhanced`, when something relevant was found |
+
+So one question uses up to 4 requests. On a limit of 10 requests per minute that is about 2–3 questions. When rewriting, detection or generation fails, retrieval continues without it; the answer itself needs Groq.
+
+### Safety
+
+Generated queries are only used as text to embed. They are limited to 300 characters, de-duplicated, and rejected if they contain a number that was not in the question (or history, for a rewrite). Retrieved text is escaped and marked as untrusted data in the answer prompt.
+
+### Test it
+
+Run `npm test` (no real Groq requests: a fake server is used). Manually: import the Postman collection and run the **Lesson 11** folder, or open **Retrieval Inspector → Query pipeline**, enter a previous question and a follow-up, and press **Run pipeline**.
+
+## Hybrid search (Lesson 12)
+
+Hybrid search finds chunks by **meaning** and by **exact words**, then merges the two lists.
+
+- **Vector (dense) search**: the question and chunks become 384-number embeddings. Good with different wording ("time off" finds "leave"), weak with codes, names and numbers.
+- **Sparse (keyword) search**: each chunk is stored as a list of words with weights. Good with "VPN", "14 characters" or "HR-POL-004", but knows no synonyms.
+
+```text
+question -> query rewrite (only with history) -> dense embedding + sparse vector
+         -> Qdrant: dense search and sparse search, same metadata filters
+         -> Qdrant fusion (RRF) -> ranked chunks -> Groq -> answer with sources
+```
+
+### Sparse encoder
+
+A BM25-style encoder written in [sparse.service.js](src/services/sparse.service.js):
+
+- Words are lowercased; English filler words are dropped and simple plurals trimmed.
+- Compounds such as `HR-POL-004` are kept whole and also split into parts.
+- Each word becomes an index with a 32-bit FNV-1a hash, so no vocabulary file is needed and results are reproducible.
+- Chunk values hold the BM25 term-frequency part. Qdrant adds the rarity part (IDF) through `modifier: "idf"`.
+
+Limitations: English only, light stemming, no synonyms, no word splitting for Chinese or Japanese, and two words can (rarely) share a hash.
+
+### Qdrant collection
+
+| Vector | Name | Settings |
+| --- | --- | --- |
+| Dense | `""` (the existing unnamed vector) | 384, Cosine |
+| Sparse | `text-sparse` | `modifier: "idf"` |
+
+Payload fields and the `category` and `documentId` indexes are unchanged; each point also records `sparseEncoder`. Tested with Qdrant server and JavaScript client 1.21.0.
+
+### Migrating existing documents
+
+An older collection keeps working: hybrid requests fall back to vector search and return a warning. New uploads get both vectors. To add keywords to chunks already stored:
+
+```bash
+npm run reindex:sparse -- --dry-run   # only reports what would change
+npm run reindex:sparse                # adds the missing sparse vectors
+```
+
+This never deletes or recreates the collection, and does not touch dense vectors or other metadata. It is safe to run twice. Use `--force` after changing a `BM25_*` setting. For a backup first, create a snapshot: `POST http://localhost:6333/collections/documents/snapshots`.
+
+### API
+
+Both endpoints accept `question`, and optionally `history`, `mode` (`automatic`, `manual`, `all`), `filters`, `limit`, `fusion` (`rrf`, `dbsf`) and `rewrite`.
+
+```bash
+curl -X POST http://localhost:3000/api/rag/search-hybrid -H "Content-Type: application/json" \
+  -d '{"question": "14 characters password", "mode": "all"}'
+
+curl -X POST http://localhost:3000/api/rag/ask-hybrid -H "Content-Type: application/json" \
+  -d '{"question": "How long must a password be?", "mode": "manual", "filters": {"categories": ["IT"]}}'
+```
+
+`search-hybrid` returns `data.denseResults`, `data.sparseResults` and `data.fusedResults`. `ask-hybrid` returns `answer`, `sources` and the same details in `retrieval`. A chunk is sent to Groq if its dense score reaches `RAG_MIN_SCORE` or it matched a keyword; with no such chunk, the reply says the documents do not contain the answer and Groq is not called.
+
+Settings are the `HYBRID_*` and `BM25_*` entries in `.env.example`. Multi-query retrieval (Lesson 11) is not combined with hybrid search.
+
+### In the frontend
+
+Choose **Vector search** or **Hybrid search** in Chat (Ask documents) or Semantic Search. **Retrieval Inspector -> Hybrid comparison** shows the dense, sparse and fused results side by side.
+
+### Test it
+
+```bash
+npm test
+```
+
+The tests use a fake Groq and a fake Qdrant, so they cost no requests.
+
 ## Testing with Postman
 
 1. Start the server with `npm run dev`.

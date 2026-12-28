@@ -8,6 +8,10 @@ import {
   retrieve,
   retrieveByMode,
 } from '../services/rag.service.js';
+import { answerEnhanced, retrieveMultiQuery } from '../services/multi-query-retrieval.service.js';
+import { FUSIONS } from '../config/hybrid.js';
+import { answerHybrid, retrieveHybrid } from '../services/hybrid-retrieval.service.js';
+import { readHistory } from '../utils/history.js';
 import { AppError } from '../middleware/error.middleware.js';
 import { readFilters } from '../utils/filters.js';
 import { getLimitedString, readLimit, rejectUnknownFields, sendSuccess } from '../utils/http.js';
@@ -38,15 +42,104 @@ export async function postRagSearch(req, res) {
 
 const MODES = ['automatic', 'manual', 'all'];
 
+function readMode(value = 'manual') {
+  if (!MODES.includes(value)) {
+    throw new AppError(400, `Field "mode" must be one of: ${MODES.join(', ')}`);
+  }
+  return value;
+}
+
+function readEnhancedRequest(req) {
+  const question = getLimitedString(req.body, 'question', MAX_QUESTION_LENGTH);
+  rejectUnknownFields(req.body, ['question', 'history', 'filters', 'limit', 'mode', 'multiQuery']);
+
+  const { history, filters, limit, mode, multiQuery = true } = req.body;
+  if (typeof multiQuery !== 'boolean') throw new AppError(400, 'Field "multiQuery" must be true or false');
+
+  return {
+    question,
+    history: readHistory(history),
+    filters: readFilters(filters),
+    mode: readMode(mode),
+    // Without "limit", MULTI_QUERY_FINAL_LIMIT applies.
+    limit: limit === undefined ? undefined : readLimit(limit),
+    multiQuery,
+  };
+}
+
+function readHybridRequest(req) {
+  const question = getLimitedString(req.body, 'question', MAX_QUESTION_LENGTH);
+  rejectUnknownFields(req.body, ['question', 'history', 'filters', 'limit', 'mode', 'fusion', 'rewrite']);
+
+  const { history, filters, limit, mode, fusion, rewrite = true } = req.body;
+  if (typeof rewrite !== 'boolean') throw new AppError(400, 'Field "rewrite" must be true or false');
+  if (fusion !== undefined && !FUSIONS.includes(fusion)) {
+    throw new AppError(400, `Field "fusion" must be one of: ${FUSIONS.join(', ')}`);
+  }
+
+  return {
+    question,
+    history: readHistory(history),
+    filters: readFilters(filters),
+    mode: readMode(mode),
+    limit: limit === undefined ? undefined : readLimit(limit),
+    fusion,
+    rewrite,
+  };
+}
+
+export async function postSearchHybrid(req, res) {
+  sendSuccess(res, await retrieveHybrid(readHybridRequest(req)));
+}
+
+export async function postAskHybrid(req, res) {
+  const options = readHybridRequest(req);
+  const { answer, sources, metadata, retrieval } = await answerHybrid(options);
+
+  // Same top-level shape as /ask.
+  res.status(200).json({
+    success: true,
+    question: options.question,
+    rewrittenQuery: retrieval.rewrittenQuery,
+    answer,
+    sources,
+    retrievalMode: retrieval.retrievalMode,
+    classification: retrieval.classification,
+    appliedFilters: retrieval.appliedFilters,
+    retrieval,
+    metadata,
+  });
+}
+
+export async function postSearchMultiQuery(req, res) {
+  sendSuccess(res, await retrieveMultiQuery(readEnhancedRequest(req)));
+}
+
+export async function postAskEnhanced(req, res) {
+  const options = readEnhancedRequest(req);
+  const { answer, sources, metadata, retrieval } = await answerEnhanced(options);
+
+  // Same top-level shape as /ask.
+  res.status(200).json({
+    success: true,
+    question: options.question,
+    rewrittenQuery: retrieval.rewrittenQuery,
+    answer,
+    sources,
+    retrievalMode: retrieval.retrievalMode,
+    classification: retrieval.classification,
+    appliedFilters: retrieval.appliedFilters,
+    retrieval,
+    metadata,
+  });
+}
+
 function readAdvancedRequest(req) {
   const question = getLimitedString(req.body, 'question', MAX_QUESTION_LENGTH);
   rejectUnknownFields(req.body, ['question', 'filters', 'limit', 'mode']);
 
   // Without "mode" the endpoints behave as before: your filters, or everything.
-  const mode = req.body.mode ?? 'manual';
-  if (!MODES.includes(mode)) {
-    throw new AppError(400, `Field "mode" must be one of: ${MODES.join(', ')}`);
-  }
+  const mode = readMode(req.body.mode ?? 'manual');
 
   return { question, mode, limit: readLimit(req.body.limit), filters: readFilters(req.body.filters) };
 }

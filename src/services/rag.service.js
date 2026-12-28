@@ -45,30 +45,36 @@ export async function retrieveFiltered(question, limit, filters) {
   return results.map((result) => ({ ...result, usedInAsk: result.score >= minScore }));
 }
 
-// Decides which filters to use, then retrieves.
+// Decides which filters to use.
 // mode "all": no filters. "manual": the caller's filters. "automatic": Groq picks
 // categories, unless the caller chose filters, which always win.
-export async function retrieveByMode(question, limit, mode, chosen) {
+export async function resolveRetrieval(question, mode, chosen) {
   const manual = mode !== 'all' && Object.keys(chosen).length > 0;
 
   if (mode !== 'automatic' || manual) {
     const filters = mode === 'all' ? {} : chosen;
-    const results = await retrieveFiltered(question, limit, filters);
-    return { retrievalMode: mode === 'automatic' ? 'manual' : mode, filters, classification: null, results };
+    return { retrievalMode: mode === 'automatic' ? 'manual' : mode, filters, classification: null };
   }
 
   const { classification, filters } = await understandQuestion(question);
-  let results = await retrieveFiltered(question, limit, filters);
-  let used = filters;
+  return { retrievalMode: 'automatic', filters, classification };
+}
+
+// Single-query retrieval (Lesson 10).
+export async function retrieveByMode(question, limit, mode, chosen) {
+  const plan = await resolveRetrieval(question, mode, chosen);
+  let results = await retrieveFiltered(question, limit, plan.filters);
+  if (!plan.classification) return { ...plan, results };
 
   // A wrong guess must not hide the answer: if nothing relevant matched, search everything.
-  const widened = classification.applied && !results.some((result) => result.usedInAsk);
+  let filters = plan.filters;
+  const widened = plan.classification.applied && !results.some((result) => result.usedInAsk);
   if (widened) {
-    used = {};
-    results = await retrieveFiltered(question, limit, used);
+    filters = {};
+    results = await retrieveFiltered(question, limit, filters);
   }
 
-  return { retrievalMode: 'automatic', filters: used, classification: { ...classification, widened }, results };
+  return { ...plan, filters, classification: { ...plan.classification, widened }, results };
 }
 
 // GENERATION. documents must not be empty.
@@ -87,7 +93,7 @@ const relevant = (results) =>
   results.filter((result) => result.usedInAsk).map(({ usedInAsk, ...document }) => document);
 
 // Answers from the given chunks. Shared by the normal and the filtered workflow.
-async function answerFrom(question, documents, contextOptions) {
+export async function answerFrom(question, documents, contextOptions) {
   // Nothing relevant: answer without calling Groq, so it cannot make something up.
   if (documents.length === 0) {
     return {

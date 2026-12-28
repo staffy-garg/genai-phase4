@@ -472,6 +472,456 @@
           }
         }
       ]
+    },
+    {
+      "name": "Lesson 11 - Query rewriting and multi-query",
+      "item": [
+        {
+          "name": "1 - Standalone question",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-enhanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many annual leave days are provided?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "2 - Follow-up with history",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-enhanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What about sick ones?\",\n  \"history\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"How many annual leave days are provided?\"\n    },\n    {\n      \"role\": \"assistant\",\n      \"content\": \"Eligible full-time employees receive 18 days of paid annual leave per calendar year.\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "3 - Different wording",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-enhanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is my yearly vacation entitlement?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "4 - Duplicates and RRF",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-multi-query",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How long must a password be?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "5 - Empty results",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-enhanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many annual leave days are provided?\",\n  \"filters\": {\n    \"category\": \"Finance\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "7 - Manual filter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-enhanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How long must a password be?\",\n  \"mode\": \"manual\",\n  \"filters\": {\n    \"category\": \"IT\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "8 - Automatic category",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-enhanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How long must a password be?\",\n  \"mode\": \"automatic\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "9 - Multi-query off",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-enhanced",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many annual leave days are provided?\",\n  \"multiQuery\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "10 - Existing RAG endpoint",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How many annual leave days are provided?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lesson 12 - Hybrid search",
+      "item": [
+        {
+          "name": "1 - Exact keyword",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"multi-factor authentication\",\n  \"mode\": \"all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "2 - Different wording",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"How much time off do new parents get?\",\n  \"mode\": \"all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "3 - Technical term",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"VPN\",\n  \"mode\": \"all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "4 - Numbers",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"Is a 14 character password required?\",\n  \"mode\": \"all\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "5 - HR filter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"days\",\n  \"mode\": \"manual\",\n  \"filters\": {\n    \"categories\": [\n      \"HR\"\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "6 - IT filter",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"password\",\n  \"mode\": \"manual\",\n  \"filters\": {\n    \"categories\": [\n      \"IT\"\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "7 - No results",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"password\",\n  \"mode\": \"manual\",\n  \"filters\": {\n    \"categories\": [\n      \"Finance\"\n    ]\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "8 - Not in the documents",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What is the recipe for chocolate cake?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "9 - Follow-up question",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/ask-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"What about sick ones?\",\n  \"history\": [\n    {\n      \"role\": \"user\",\n      \"content\": \"How many annual leave days are provided?\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "10 - DBSF fusion",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search-hybrid",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"password length\",\n  \"mode\": \"all\",\n  \"fusion\": \"dbsf\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "11 - Vector-only search",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/rag/search",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"password length\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   ]
 }

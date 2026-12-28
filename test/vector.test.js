@@ -40,6 +40,9 @@ before(async () => {
         points: [{ id: 'x', score: 0.9, payload: { documentId: 'doc-1', text: 'Leave', category: 'HR' } }],
       });
     }
+    if (req.method === 'GET') {
+      return send(200, { config: { params: { sparse_vectors: { 'text-sparse': { modifier: 'idf' } } } } });
+    }
     return send(200, { status: 'completed' });
   });
   await listen(fakeQdrant);
@@ -89,7 +92,8 @@ test('index creates the collection once and upserts with stable IDs', async () =
 
   const point = requests.at(-1).body.points[0];
   assert.match(point.id, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$/);
-  assert.equal(point.vector.length, 384);
+  assert.equal(point.vector[''].length, 384); // dense
+  assert.equal(point.vector['text-sparse'].indices.length, 1); // "newer"
   assert.equal(point.payload.text, 'Newer'); // the last duplicate wins
 
   requests = [];

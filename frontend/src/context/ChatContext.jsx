@@ -10,6 +10,14 @@ export const useChat = () => useContext(ChatContext);
 
 const MAX_SESSIONS = 30;
 
+// The last few finished messages, so a follow-up can be rewritten. The server
+// accepts at most 6 messages of 2000 characters.
+const recentHistory = (messages) =>
+  messages
+    .filter((m) => m.content?.trim() && (m.role === 'user' || m.status === 'done'))
+    .slice(-6)
+    .map(({ role, content }) => ({ role, content: content.slice(0, 2000) }));
+
 function restore() {
   // A reply that was still arriving when the page closed will never finish.
   return load('gka.chats', []).map((session) => ({
@@ -47,7 +55,7 @@ export function ChatProvider({ children }) {
         .map((key) => [key, Number(settings[key])])
     );
 
-  async function run(session, text, replyId, retrieval) {
+  async function run(session, text, replyId, retrieval, history) {
     const controller = new AbortController();
     controllers.current.set(session.id, controller);
     setPending((list) => [...list, session.id]);
@@ -56,7 +64,7 @@ export function ChatProvider({ children }) {
     try {
       if (session.mode === 'documents') {
         const result = await chatService.askDocuments(
-          { question: text, ...retrieval, limit: settings.resultLimit },
+          { question: text, ...retrieval, history, multiQuery: settings.multiQuery, strategy: settings.strategy, limit: settings.resultLimit },
           controller.signal
         );
         reply(() => ({
@@ -64,7 +72,13 @@ export function ChatProvider({ children }) {
           content: result.answer,
           sources: result.sources,
           metadata: result.metadata,
-          chunks: result.retrieval?.chunks,
+          chunks: result.retrieval?.fusedResults ?? result.retrieval?.rankedResults?.map(({ matchedQueries, ...chunk }) => chunk),
+          warning: result.retrieval?.warning,
+          queries: {
+            original: result.question,
+            rewritten: result.rewrittenQuery,
+            generated: result.retrieval?.generatedQueries ?? [],
+          },
           appliedFilters: result.appliedFilters,
           classification: result.classification,
         }));
@@ -122,7 +136,7 @@ export function ChatProvider({ children }) {
     const next = { ...session, messages, updatedAt: new Date().toISOString() };
     setSessions((list) => [next, ...list.filter((s) => s.id !== next.id)]);
     setActiveId(next.id);
-    run(next, text, replyId, retrieval);
+    run(next, text, replyId, retrieval, recentHistory(baseMessages ?? session.messages));
   }
 
   // Replaces the last question and its failed reply with a new attempt.
